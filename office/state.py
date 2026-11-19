@@ -226,6 +226,7 @@ def parse_tail(lines):
         if not isinstance(rec, dict):
             continue
         at = _time(rec.get("timestamp"))
+        prev_at = last_activity  # 이 줄 바로 앞의 기록 시각 — 생각이 얼마나 걸렸나를 잰다
         if at:
             last_activity = at
         kind = rec.get("type")
@@ -266,6 +267,11 @@ def parse_tail(lines):
                         turns[-1] = item
                     else:
                         turns.append(item)
+                elif b.get("type") == "thinking":
+                    # 생각한 내용은 기록에 비어 있다 — 생각이 끝나는 순간 한 줄로 써지므로 「언제 끝났고 몇 초 걸렸나」만 남긴다
+                    if not rec.get("isSidechain"):
+                        secs = round((at - prev_at).total_seconds()) if at and prev_at else None
+                        progress.append({"kind": "think", "at": at, "text": "", "secs": secs})
                 elif b.get("type") == "tool_use":
                     inp = b.get("input") or {}
                     if not rec.get("isSidechain"):

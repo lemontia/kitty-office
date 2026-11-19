@@ -387,6 +387,14 @@ class TestRecent(Base):
         self.assertEqual(s["lastHumanAt"], ts(minutes=5).replace("Z", "+00:00"))
         self.assertEqual([r["text"] for r in s["recent"]][-2:], ["이거 고쳐 줘", "고치는 중입니다"])  # recent 는 그대로(사람 말 사이 마지막 글)
 
+    def test_progress_marks_thinking_with_duration(self):
+        think = {"type": "assistant", "timestamp": ts(minutes=3),
+                 "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "x"}]}}
+        self.add("생각", [human("봐 줘", minutes=5), tool_use("Read", {"file_path": "/a/b.md"}, "t1", minutes=4.5),
+                          tool_result("t1", minutes=4.5), think, said("답", minutes=2.9)])
+        g = self.one("생각")["progress"]
+        self.assertEqual([(x["kind"], x.get("secs")) for x in g], [("tool", None), ("think", 90), ("text", None)])
+
     def test_reads_further_back_when_tail_is_big_tool_output(self):
         big = {"type": "user", "timestamp": ts(minutes=1.5),
                "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x" * 500_000}]}}
