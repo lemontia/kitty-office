@@ -1,6 +1,7 @@
 """Kitty Office 서버 — /api/state 는 상태 JSON, 그 밖은 web/ 정적 파일. 127.0.0.1 에만 연다.
 원격(tailscale serve 등)으로 열 땐 설정의 allowedHosts 에 그 Host 를 적고 token 으로 잠근다(token 없이 allowedHosts 만 있으면 띄우지 않는다)."""
 import base64
+import errno
 import hmac
 import json
 import os
@@ -475,12 +476,27 @@ def make_server(cfg, port=PORT):
     return server
 
 
+def bind_or_wait(cfg, port=PORT, sleep=time.sleep):
+    """포트가 이미 쓰이면 30초 뒤에 다시 시도한다 — launchd 가 몇 초마다 다시 띄워 traceback 이 로그를 채웠다(2026-11-19, 상시 켜 둔 맥)."""
+    said = False
+    while True:
+        try:
+            return make_server(cfg, port)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+            if not said:  # 다시 띄울 때마다 찍으면 또 로그가 늘어난다 — 안내는 한 번만
+                said = True
+                print(f"포트 {port} 가 이미 쓰이고 있습니다 — 30초마다 다시 시도합니다.", flush=True)
+            sleep(30)
+
+
 def main():
     try:
         cfg = {**config.DEFAULT} if DEMO else config.load()  # 데모는 설정 파일을 안 읽는다(우리 이름·고양이 배정이 안 새게)
     except ValueError as e:  # 설정이 깨졌거나 잠금 없이 원격에 열려는 설정 — 띄우지 않는다
         raise SystemExit(f"띄우지 않음: {e}")
-    server = make_server(cfg)
+    server = bind_or_wait(cfg)
     stop = threading.Event()
     if DEMO:
         demo.seed_todo()
