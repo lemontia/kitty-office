@@ -129,6 +129,7 @@ Copy `config.example.json` and edit it. `restart.sh` restarts by itself when you
 | `seatNamesAll` | When `true`, sessions in a `seats` folder are shown as "Alice-1" even if you named them (the real name is kept for messaging) | `false` |
 | `workingShells` | A session whose turn ended but still runs a background shell (`shell`) counts as working when a command under it contains one of these strings (e.g. `["render.sh"]`). A session that only keeps a server running still shows as reported | `[]` |
 | `notify` | macOS notification when a new wait appears | `true` |
+| `keepAwake` | `true` keeps Windows from going to sleep on its own while the server runs (the screen can still turn off). For keeping it open from a phone. Power settings are left alone and it ends when the server stops. Does nothing on macOS | `false` |
 | `allowedHosts` | Host values accepted when opened remotely (e.g. `myhost.example.com:8444`). `127.0.0.1`/`localhost` are always allowed. **Requires `token`** (the server will not start without one) | `[]` |
 | `token` | if set, the page is locked, locally too (below). At least 16 characters | `null` |
 | `lang` | language of macOS notifications (`ko`, `en`) | macOS language (Korean → `ko`, anything else → `en`) |
@@ -161,9 +162,11 @@ Then list that address's Host in `allowedHosts` and set a `token`. **A token is 
 
 - With a `token`, opening `127.0.0.1` on this Mac asks for the key too (so it stays locked behind a proxy that rewrites Host to `127.0.0.1`). Once entered, a cookie keeps you in for a year. Without a `token` the page is local-only and opens without a key
 - Open `https://<host>/?token=<token>` once: it sets an HttpOnly, SameSite=Strict cookie and redirects to the address without the token
-- After that every request (static files, `/api/state`, POST) checks the cookie or an `X-Token` header. Missing → 401
+- After that every request (static files, `/api/state`, POST) checks the cookie or an `X-Token` header. Missing → 401. The exceptions are the app-install files `manifest.json`, `icon-192.png` and `icon-512.png` — browsers fetch them without cookies, and blocking them makes phones offer only a shortcut instead of an install (they hold no secrets)
 - Five wrong keys from one address (login form, `?token=` or `X-Token`) block it for 30 minutes
 - POST additionally requires an Origin from an allowed Host and `Content-Type: application/json`
+- **As an app on the phone home screen**: Chrome menu → 'Install app' (or 'Add to Home screen'). Opening from the home-screen icon or a link in another app doesn't send the SameSite=Strict cookie on the first request, so the key page shows for a moment; on a device that already entered the key, that page checks the cookie and reopens right away
+- `tailscale serve` is reachable only from devices on your tailnet. `tailscale funnel` exposes it to the whole internet — don't use it
 - The token goes into URLs and cookies as is, so use letters, digits, `-` and `_` (`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`)
 
 ## Tests
@@ -176,4 +179,12 @@ python3 -m unittest discover -s tests -v
 
 MIT — see [LICENSE](LICENSE).
 
-Built on macOS. On Windows, sessions started inside herdr can be answered, stopped and ended (no notifications). Linux doesn't work yet — contributions are welcome.
+## On Windows
+
+Built on macOS, but it runs on Windows too. Linux doesn't work yet — contributions are welcome.
+
+- Start it with `python -m office.server` (it doesn't restart on source changes — stop and start it after edits)
+- **Answering, stopping and ending work only for Claude sessions started inside [herdr](https://github.com/ogulcancelik/herdr).** Sessions from other terminals are view-only
+- No notifications (`notify` is macOS-only)
+- If you keep it open from a phone, set `keepAwake: true` — a sleeping PC can't be reached
+- Run the tests with `PYTHONUTF8=1 python -m unittest discover -s tests` (so Korean files aren't read as cp949)

@@ -130,6 +130,7 @@ KITTY_OFFICE_DEMO=1 OFFICE_PORT=5431 ./restart.sh   # 데모 — 가짜 세션 1
 | `seatNamesAll` | `true` 면 `seats` 폴더 세션은 직접 붙인 이름이 있어도 화면에서 'Alice-1'처럼 바꿔 보여 준다(진짜 이름은 그대로 — 메시지 주소에 쓴다) | `false` |
 | `workingShells` | 턴은 끝났는데 뒤에서 셸만 도는(`shell`) 세션 밑에서 이 글자가 든 명령이 돌면 '일하는 중'으로 본다(예: `["render.sh"]`). 서버만 켜 둔 세션은 그대로 보고 | `[]` |
 | `notify` | 새 기다림이 생기면 맥 알림 | `true` |
+| `keepAwake` | `true` 면 서버가 떠 있는 동안 윈도우가 저절로 절전에 들지 않는다(화면 꺼짐은 그대로). 휴대폰으로 열어 둘 때. 전원 설정은 건드리지 않고, 서버를 끄면 풀린다. 맥에선 아무 일도 안 한다 | `false` |
 | `allowedHosts` | 원격으로 열 때 받을 Host(예: `myhost.example.com:8444`). `127.0.0.1`·`localhost` 는 늘 허용. **적으면 `token` 필수**(없으면 서버가 뜨지 않는다) | `[]` |
 | `token` | 있으면 로컬까지 잠금(아래). 16자 이상 | `null` |
 | `lang` | 맥 알림 문구 언어(`ko`·`en`) | macOS 언어(한국어면 `ko`, 아니면 `en`) |
@@ -162,9 +163,11 @@ KITTY_OFFICE_DEMO=1 OFFICE_PORT=5431 ./restart.sh   # 데모 — 가짜 세션 1
 
 - `token` 을 걸면 이 맥에서 `127.0.0.1` 로 열어도 키를 묻는다(Host 를 `127.0.0.1` 로 바꿔 넘기는 프록시 뒤에서도 잠기게). 한 번 넣으면 쿠키로 1년 간다. `token` 이 없으면 로컬 전용으로 키 없이 열린다
 - 처음 한 번 `https://<host>/?token=<token>` 으로 열면 HttpOnly·SameSite=Strict 쿠키를 심고 토큰 없는 주소로 넘긴다
-- 그 뒤 모든 요청(정적 파일·`/api/state`·POST)이 쿠키 또는 `X-Token` 헤더를 확인한다. 없으면 401
+- 그 뒤 모든 요청(정적 파일·`/api/state`·POST)이 쿠키 또는 `X-Token` 헤더를 확인한다. 없으면 401. 예외는 앱 설치용 `manifest.json`·`icon-192.png`·`icon-512.png` 셋 — 브라우저가 쿠키 없이 받아 가서, 막으면 휴대폰에 '앱 설치' 대신 '바로가기 만들기'만 뜬다(비밀은 없다)
 - 키 입력·`?token=`·`X-Token` 어느 쪽이든 같은 주소에서 다섯 번 틀리면 30분 막는다
 - POST 는 추가로 Origin 이 허용 Host 여야 하고 `Content-Type: application/json` 이어야 한다
+- **휴대폰 홈 화면에 앱으로**: 크롬 메뉴 → '앱 설치'(또는 '홈 화면에 추가'). 홈 화면 아이콘이나 다른 앱의 링크로 열면 첫 요청엔 SameSite=Strict 쿠키가 안 실려 키 화면이 잠깐 뜨는데, 이미 키를 넣은 기기면 그 화면이 쿠키를 확인하고 바로 다시 연다
+- `tailscale serve` 는 내 tailnet 기기에서만 열린다. `tailscale funnel` 은 인터넷 전체에 공개되니 쓰지 않는다
 - 토큰은 URL·쿠키에 그대로 들어가니 영숫자·`-`·`_` 로 만든다(`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`)
 
 ## 테스트
@@ -177,4 +180,12 @@ python3 -m unittest discover -s tests -v
 
 MIT — [LICENSE](LICENSE) 를 본다.
 
-macOS 에서 만들었다. Windows 는 herdr 안에서 띄운 세션이면 답하기·중단·끝내기까지 된다(알림은 없음). Linux 는 아직 안 된다 — 기여 환영.
+## Windows 에서
+
+macOS 에서 만들었지만 Windows 에서도 돈다. Linux 는 아직 안 된다 — 기여 환영.
+
+- 띄우기: `python -m office.server`(소스가 바뀌어도 다시 띄우지 않는다 — 고치면 껐다 켠다)
+- **답하기·중단·끝내기는 [herdr](https://github.com/ogulcancelik/herdr) 안에서 띄운 Claude 세션만** 된다. 다른 터미널에서 띄운 세션은 보기만 된다
+- 알림은 없다(`notify` 는 맥 전용)
+- 휴대폰으로 열어 둘 거면 `keepAwake: true` — 컴퓨터가 잠들면 폰에서 안 열린다
+- 테스트는 `PYTHONUTF8=1 python -m unittest discover -s tests` 로 돌린다(한국어 파일을 cp949 로 읽다 깨지는 걸 막는다)
