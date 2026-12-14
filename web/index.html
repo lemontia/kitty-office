@@ -3586,9 +3586,13 @@ if (window.visualViewport) {
 }
 phoneMQ.addEventListener('change', () => { if (S.sessions) drawPane(); });
 
+// 응답이 안 오는 요청은 10초에 끊는다 — 폰·노트북이 잠들었다 깨면 요청이 끝나지 않은 채 남아 다음 poll 이 안 걸렸다(새로고침해야 갱신)
+let pollT = 0, polling = false;
 async function poll() {
+  if (polling) return;
+  polling = true; clearTimeout(pollT);
   try {
-    const r = await fetch('api/state', { cache: 'no-store' });
+    const r = await fetch('api/state', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new Error(r.status);
     const st = await r.json();
     if (st.demo && !clockSkew) clockSkew = Date.parse(st.observedAt) - Date.now();
@@ -3598,8 +3602,10 @@ async function poll() {
     const sid = new URLSearchParams(location.hash.slice(1)).get('s');
     if (sid) { history.replaceState(null, '', location.pathname + location.search); focusPerson(S.sessions.find((s) => s.id === sid)); }
   } catch { $('#conn').classList.add('on'); } // 실패하면 마지막 화면 그대로
-  setTimeout(poll, 3000);
+  polling = false; pollT = setTimeout(poll, 3000);
 }
+addEventListener('pageshow', () => poll()); // 탭·앱으로 돌아오면 3초 기다리지 않고 바로
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') poll(); });
 
 // ───────── 사무실 고양이 ─────────
 // 한 마리가 한 층을 돌아다닌다. 통로·복도를 오가다 앉고, 가끔 휴게실 캣타워에서 자고, 대표실 줄 옆에 앉는다
