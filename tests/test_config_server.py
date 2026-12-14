@@ -329,14 +329,26 @@ class TestLock(unittest.TestCase):
                 self.assertEqual(self.req("GET", "/api/state", {"X-Token": "wrong"}, host=self.R)[0], 401)
             self.assertEqual(self.req("GET", "/api/state", {"X-Token": "s3cret"}, host=self.R)[0], 429)
 
+    def test_keep_awake_only_when_asked_on_windows(self):
+        self.assertFalse(server.keep_awake(False))
+        with mock.patch.object(server.sys, "platform", "darwin"):
+            self.assertFalse(server.keep_awake(True))
+
     def test_remote_is_locked(self):
         self.start(token="s3cret", allowedHosts=[self.R])
         code, _, body = self.req("GET", "/", host=self.R)
         self.assertEqual(code, 200)
         self.assertIn(b"api/login", body)  # 키 입력 화면
+        self.assertIn(b"fetch('lines.", body)  # 쿠키가 이미 있으면 다시 여는 확인(홈 화면 아이콘으로 열 때)
         for path in ("/api/state", "/lines.ko.json", "/?token=wrong"):
             self.assertIn(self.req("GET", path, host=self.R)[0], (401, 200) if path.startswith("/?") else (401,), path)
         self.assertEqual(self.post(host=self.R, origin=f"https://{self.R}"), 401)
+
+    def test_install_files_are_public(self):
+        # 브라우저는 manifest 를 쿠키 없이 받는다 — 막으면 휴대폰에 「앱 설치」가 안 뜬다
+        self.start(token="s3cret", allowedHosts=[self.R])
+        for path in ("/manifest.json", "/icon-192.png", "/icon-512.png"):
+            self.assertEqual(self.req("GET", path, host=self.R)[0], 200, path)
 
     def test_login_form_sets_cookie(self):
         self.start(token="s3cret", allowedHosts=[self.R])

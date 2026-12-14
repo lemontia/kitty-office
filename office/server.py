@@ -9,6 +9,7 @@ import re
 import secrets
 import socketserver
 import subprocess
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -29,6 +30,7 @@ WEB = Path(__file__).resolve().parent.parent / "web"
 UPLOAD_DIR = config.cache_dir() / "uploads"
 UPLOAD_MAX = 20 * 1024 * 1024
 COOKIE = "knock_token"
+PUBLIC = ("/manifest.json", "/icon-192.png", "/icon-512.png")  # 잠겨 있어도 키 없이 주는 파일(앱 설치용, 비밀 없음)
 # 사람에게 보이는 문구 — 한국어·영어. 화면이 X-Lang 으로 알려 주고, 없으면 ?lang= · Accept-Language(ko 로 시작하면 ko)
 MSG = {
     "locked": ("잠겨 있습니다 — 첫 화면에서 키를 넣거나, 주소 끝에 ?token=<설정의 token> 을 붙여 여세요.\n",
@@ -75,7 +77,10 @@ background:#5a3d28;color:#fff3e0;font:inherit;font-weight:700}}#e{{color:#c0392b
 <form id=f><h1>Kitty Office</h1><p>{intro}</p>
 <input id=k type=password autocomplete=current-password autofocus placeholder="{key}"><button>{open}</button><div id=e></div></form>
 <script>f.onsubmit=async(ev)=>{{ev.preventDefault();const r=await fetch('api/login',{{method:'POST',headers:{{'Content-Type':'application/json','X-Lang':'{lang}'}},
-body:JSON.stringify({{token:k.value}})}});if(r.ok)location.replace(location.pathname+location.hash);else{{e.textContent=(await r.json().catch(()=>({{}}))).error||'{bad}';k.select();}}}}</script>"""
+body:JSON.stringify({{token:k.value}})}});if(r.ok)location.replace(location.pathname+location.hash);else{{e.textContent=(await r.json().catch(()=>({{}}))).error||'{bad}';k.select();}}}};
+fetch('lines.{lang}.json',{{cache:'no-store'}}).then(r=>{{if(r.ok)location.replace(location.pathname+location.search+location.hash)}}).catch(()=>{{}})</script>"""
+# ↑ 홈 화면 아이콘·다른 앱 링크로 열면 첫 요청에 SameSite=Strict 쿠키가 안 실려 키 화면이 뜬다.
+#   이 페이지 안의 요청엔 쿠키가 실리니, 이미 키를 넣은 기기면 바로 다시 연다(쿠키가 없으면 401 이라 그대로 남는다)
 LOGIN = {
     "ko": _LOGIN.format(lang="ko", intro="이 화면은 키를 아는 사람만 엽니다. 설정 파일의 token 을 넣으세요.", key="키", open="열기", bad="키가 맞지 않습니다").encode(),
     "en": _LOGIN.format(lang="en", intro="Only people with the key can open this page. Enter the token from the config file.", key="Key", open="Open", bad="Wrong key").encode(),
@@ -161,6 +166,9 @@ class Handler(SimpleHTTPRequestHandler):
         # token 이 없으면 로컬 전용이다(allowedHosts 를 적었는데 token 이 없으면 config.load 가 기동을 막는다).
         # token 이 있으면 127.0.0.1 도 키를 묻는다 — Host 를 127.0.0.1 로 바꿔 넘기는 프록시 뒤에서도 잠기게
         if not token:
+            return False
+        # 앱 설치용 manifest·아이콘은 키 없이 준다 — 브라우저가 쿠키 없이 받아 가서, 막으면 휴대폰에 「앱 설치」가 안 뜬다
+        if self.command == "GET" and urlsplit(self.path).path in PUBLIC:
             return False
         if self.command == "POST" and urlsplit(self.path).path == "/api/login":
             return self._login(token)
@@ -491,6 +499,16 @@ def bind_or_wait(cfg, port=PORT, sleep=time.sleep):
             sleep(30)
 
 
+def keep_awake(on):
+    """윈도우에서 이 스레드가 사는 동안 저절로 절전에 들지 않게 한다(ES_SYSTEM_REQUIRED — 화면은 꺼져도 된다).
+    전원 설정을 바꾸지 않으니 다른 프로그램이 절전 시간을 되돌려도 지켜진다. 서버가 끝나면 저절로 풀린다."""
+    if not on or sys.platform != "win32":
+        return False
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))
+
+
 def main():
     try:
         cfg = {**config.DEFAULT} if DEMO else config.load()  # 데모는 설정 파일을 안 읽는다(우리 이름·고양이 배정이 안 새게)
@@ -504,6 +522,8 @@ def main():
     else:
         print(f"{cfg['title']}: http://127.0.0.1:{PORT}  (설정 {config.path()})", flush=True)
         threading.Thread(target=watch.run, args=(stop, PORT, cfg), daemon=True).start()
+        if keep_awake(cfg.get("keepAwake")):  # serve_forever 를 도는 이 스레드에 건다 — 스레드가 끝나면 풀린다
+            print("절전 막기: 서버가 떠 있는 동안 저절로 절전에 들지 않습니다(화면 끄기는 그대로)", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
