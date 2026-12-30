@@ -256,15 +256,38 @@ def parse_dialog(lines):
     return {"question": "\n".join(q[-8:]), "options": options, "cursor": at}
 
 
-def dialog(tab):
+def dialog(tab, questions=None):
     lines = _screen(tab)
-    return parse_dialog(lines) if lines else None
+    return fill_options(parse_dialog(lines), questions) if lines else None
 
 
-def pick(tab, n, label):
+def _same(seen, full):
+    """화면의 선택지 이름이 기록의 이름과 같은가 — 칸이 좁으면 화면 쪽이 줄바꿈으로 앞부분만 보인다."""
+    seen = seen.rstrip("…").strip()
+    return seen == full or (len(seen) >= 2 and full.startswith(seen))
+
+
+def fill_options(d, questions):
+    """화면에서 읽은 선택 창(d)에 대화 기록의 질문(state.pending_ask)을 맞춰 화면 밖 선택지까지 채운다.
+    질문이 하나이고 한 개만 고르는 창이며, 화면에 보인 칸이 모두 기록과 맞을 때만 — 아니면 d 그대로."""
+    if not d or not isinstance(questions, list) or len(questions) != 1 or not isinstance(questions[0], dict):
+        return d
+    q = questions[0]
+    opts = q.get("options")
+    if q.get("multiSelect") or not isinstance(opts, list) or not all(isinstance(o, dict) for o in opts):
+        return d
+    full = [{"n": i + 1, "label": str(o.get("label") or ""), "desc": str(o.get("description") or "")} for i, o in enumerate(opts)]
+    if not all(o["n"] > len(full) or _same(o["label"], full[o["n"] - 1]["label"]) for o in d["options"]):
+        return d  # 다른 질문(승인 창 등)이 떠 있다
+    extra = [o for o in d["options"] if o["n"] > len(full)]
+    return {**d, "question": d["question"] or str(q.get("question") or ""), "options": full + extra}
+
+
+def pick(tab, n, label, questions=None):
     """선택지 n 을 고른다 — 커서를 화살표로 옮기고, 그 칸에 왔는지 다시 읽어 본 뒤에만 Enter.
-    화면이 그새 바뀌었으면(다른 질문·이미 골랐음) 아무것도 누르지 않고 RuntimeError(server.MSG 의 키)."""
-    d = dialog(tab)
+    화면이 그새 바뀌었으면(다른 질문·이미 골랐음) 아무것도 누르지 않고 RuntimeError(server.MSG 의 키).
+    questions(대화 기록의 질문)를 주면 화면 밖에 접힌 칸도 고를 수 있다 — 옮긴 뒤 그 칸이 화면에 보여야 Enter."""
+    d = dialog(tab, questions)
     opt = d and next((o for o in d["options"] if o["n"] == n), None)
     if not opt or opt["label"] != label or d["cursor"] is None:
         raise RuntimeError("dialogChanged")
@@ -272,10 +295,30 @@ def pick(tab, n, label):
     if step:
         _keys(tab, *(["down"] * step if step > 0 else ["up"] * -step))
         time.sleep(0.3)
-        d = dialog(tab)
-        if not d or d["cursor"] != n:
+        lines = _screen(tab)
+        d = parse_dialog(lines) if lines else None
+        seen = d and next((o for o in d["options"] if o["n"] == n), None)
+        if not d or d["cursor"] != n or not seen or not _same(seen["label"], label):
             raise RuntimeError("dialogMove")
     _keys(tab, "enter")
+
+
+def cancel_and_answer(tab, text):
+    """「다른 내용으로 답하기」 — 선택 창을 Esc 로 닫고, 닫힌 것을 화면으로 확인한 뒤에만 글을 보낸다.
+    선택 질문은 「답하지 않음」으로, 승인 창은 「아니요, 다르게 해 줘」로 닫히고 Claude 는 이 글을 다음 말로 받는다.
+    창이 안 닫히면 글을 보내지 않는다(글자가 선택지를 누를 수 있다)."""
+    if not dialog(tab):
+        raise RuntimeError("noDialog")
+    stop(tab)
+    for _ in range(12):
+        time.sleep(0.3)
+        lines = _screen(tab)
+        if lines and not parse_dialog(lines):
+            break
+    else:
+        raise RuntimeError("dialogStuck")
+    time.sleep(0.3)
+    answer(tab, text)
 
 
 def alive(pid):

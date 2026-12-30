@@ -413,6 +413,34 @@ def _transcript(home, sid):
     return max(found, key=lambda p: p.stat().st_mtime) if found else None
 
 
+def pending_ask(path):
+    """대화 기록에서 아직 답하지 않은 마지막 AskUserQuestion 의 questions(입력 그대로). 없거나 이미 답했으면 None.
+    터미널 칸이 좁으면 Claude Code 가 선택지 몇 개를 「+2 more options」로 접어 화면에 안 보인다 — 그 빈칸을 여기서 채운다."""
+    last, answered = None, set()
+    try:
+        lines = read_tail(path)
+    except OSError:
+        return None
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict) or rec.get("isSidechain") or not isinstance(rec.get("message"), dict):
+            continue
+        content = rec["message"].get("content")
+        for b in content if isinstance(content, list) else ():
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_result":
+                answered.add(b.get("tool_use_id"))
+            elif b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion":
+                last = (b.get("id"), (b.get("input") or {}).get("questions"))
+    if not last or last[0] in answered or not isinstance(last[1], list):
+        return None
+    return last[1]
+
+
 def _iso(t):
     return t.isoformat(timespec="seconds") if t else None
 

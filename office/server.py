@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from office import config, demo, term, todo, watch
-from office.state import _transcript, build_state, folders, load_sessions, load_tail
+from office.state import _transcript, build_state, folders, load_sessions, load_tail, pending_ask
 
 PORT = int(os.environ.get("OFFICE_PORT", "5430"))
 DEMO = os.environ.get("KITTY_OFFICE_DEMO") == "1"  # 가짜 사무실(office/demo.py) — 실제 세션·설정·터미널을 건드리지 않는다
@@ -48,6 +48,7 @@ MSG = {
     "noDialog": ("떠 있는 승인·선택 창이 없습니다", "No approval or choice prompt is open"),
     "dialogChanged": ("선택 창이 그새 바뀌었습니다 — 다시 보고 골라 주세요", "The prompt changed — look again and pick"),
     "dialogMove": ("그 칸으로 옮기지 못했습니다 — 터미널에서 골라 주세요", "Couldn't move to that option — pick it in the terminal"),
+    "dialogStuck": ("선택 창이 닫히지 않아 글을 보내지 않았습니다 — 터미널에서 확인해 주세요", "The prompt didn't close, so nothing was sent — check the terminal"),
     "busy": ("일하는 중에는 끝낼 수 없습니다 — 먼저 「하던 일 중단하기」", "Can't end while working — press Stop first"),
     "renameRule": ("이름은 1~40자, 줄바꿈·/ 없이", "Name: 1–40 characters, no line breaks or /"),
     "empty": ("빈 답", "Empty reply"),
@@ -361,13 +362,24 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/focus":
                 term.focus(tab)
                 return self._json(200, {"ok": True})
-            if path in ("/api/dialog", "/api/pick") and s.get("status") != "waiting":
+            if path in ("/api/dialog", "/api/pick", "/api/escanswer") and s.get("status") != "waiting":
                 return self._json(200 if path == "/api/dialog" else 409, {"dialog": None, "error": self._m("noDialog")})
+            # 선택 질문이면 대화 기록의 선택지 — 터미널 칸이 좁아 화면에서 접힌 칸까지 보이고 고를 수 있게
+            asked = path in ("/api/dialog", "/api/pick") and (lambda p: p and pending_ask(p))(_transcript(Path.home(), s.get("sessionId")))
             if path == "/api/dialog":  # 떠 있는 승인·선택 창의 질문·선택지 — 터미널 화면에서 읽는다(herdr·cmux)
-                return self._json(200, {"dialog": term.dialog(tab)})
+                return self._json(200, {"dialog": term.dialog(tab, asked)})
+            if path == "/api/escanswer":  # 「다른 내용으로 답하기」 — 선택 창을 닫고 그 글을 보낸다
+                text = str(body.get("text") or "").strip()
+                if not text:
+                    return self._json(400, {"error": self._m("empty")})
+                try:
+                    term.cancel_and_answer(tab, text)
+                except RuntimeError as e:
+                    return self._json(409, {"error": self._m(str(e)) if str(e) in MSG else str(e)})
+                return self._json(200, {"ok": True})
             if path == "/api/pick":  # 팝업에서 선택지를 누름 — 화면이 그대로일 때만 그 칸을 고른다
                 try:
-                    term.pick(tab, int(body.get("n")), str(body.get("label") or ""))
+                    term.pick(tab, int(body.get("n")), str(body.get("label") or ""), asked)
                 except (TypeError, ValueError):
                     return self._json(400, {"error": self._m("noDialog")})
                 except RuntimeError as e:

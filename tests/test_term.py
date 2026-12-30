@@ -221,3 +221,45 @@ class TestDialog(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 term.pick(("herdr", "w1:p1"), 2, "다른 질문의 선택지")
         self.assertEqual(sent, [])  # 아무 키도 안 눌렀다
+
+
+class TestFullOptions(unittest.TestCase):
+    # 2026-12-31 홈테일 세션 실측 — 칸이 좁아 2번까지만 보이고 「+2 more options」
+    NARROW = ["  │ 어떻게 나눌까요?", "  ❯ 1. 셋째 줄을 둘로 (추천)", "       위 / 아래", "  ↓ 2. 첫 줄을 혼자",
+              "       혼자 위에", " ↑ 5 more lines · +2 more options", "  ↑/↓ to navigate · enter to select · esc to cancel"]
+    QS = [{"question": "세 줄을 어떻게 나눌까요?", "multiSelect": False, "options": [
+        {"label": "셋째 줄을 둘로 (추천)", "description": "위 / 아래"}, {"label": "첫 줄을 혼자", "description": "혼자 위에"},
+        {"label": "그대로 두기", "description": "안 바꿈"}]}]
+
+    def test_fills_hidden_options_from_transcript(self):
+        d = term.fill_options(term.parse_dialog(self.NARROW), self.QS)
+        self.assertEqual([(o["n"], o["label"]) for o in d["options"]], [(1, "셋째 줄을 둘로 (추천)"), (2, "첫 줄을 혼자"), (3, "그대로 두기")])
+        self.assertEqual(d["options"][2]["desc"], "안 바꿈")
+
+    def test_leaves_other_prompt_alone(self):
+        d = term.parse_dialog(TestDialog.ASK)
+        self.assertEqual(term.fill_options(d, self.QS), d)  # 화면의 칸이 기록과 안 맞음 — 다른 창
+        self.assertEqual(term.fill_options(d, None), d)
+
+    def test_pick_hidden_option_checks_it_on_screen(self):
+        moved = ["  ❯ 3. 그대로 두기", "       안 바꿈", "  4. Type something."]
+        sent = []
+        with mock.patch.object(term, "_screen", side_effect=[self.NARROW, moved]), \
+                mock.patch.object(term, "_run", lambda *a: sent.append(a[4:])):
+            term.pick(("herdr", "w1:p1"), 3, "그대로 두기", self.QS)
+        self.assertEqual(sent, [("down", "down"), ("enter",)])  # herdr 는 키 여럿을 한 번에
+
+    def test_cancel_and_answer_waits_for_close(self):
+        sent = []
+        with mock.patch.object(term, "_screen", side_effect=[self.NARROW, self.NARROW, TestDialog.INPUT]), \
+                mock.patch.object(term, "_run", lambda *a: sent.append(a[2:])), mock.patch.object(term.time, "sleep"):
+            term.cancel_and_answer(("herdr", "w1:p1"), "둘 다 아니고 네 줄로")
+        self.assertEqual(sent, [("send-keys", "w1:p1", "esc"), ("send-text", "w1:p1", "둘 다 아니고 네 줄로"), ("send-keys", "w1:p1", "enter")])
+
+    def test_cancel_and_answer_sends_nothing_if_stuck(self):
+        sent = []
+        with mock.patch.object(term, "_screen", return_value=self.NARROW), \
+                mock.patch.object(term, "_run", lambda *a: sent.append(a[2:])), mock.patch.object(term.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                term.cancel_and_answer(("herdr", "w1:p1"), "글")
+        self.assertEqual(sent, [("send-keys", "w1:p1", "esc")])  # Esc 만, 글은 안 보냄
