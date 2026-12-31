@@ -313,7 +313,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self._blocked():
             return
         path = self.path.split("?")[0]
-        if path not in ("/api/focus", "/api/answer", "/api/rename", "/api/upload", "/api/island", "/api/stop", "/api/revive", "/api/exit", "/api/todo", "/api/clippaths", "/api/dialog", "/api/pick"):
+        if path not in ("/api/focus", "/api/answer", "/api/rename", "/api/upload", "/api/island", "/api/stop", "/api/revive", "/api/exit", "/api/todo", "/api/clippaths", "/api/dialog", "/api/pick", "/api/escanswer"):
             return self._json(404, {"error": self._m("noPath")})
         # 다른 웹페이지가 브라우저를 통해 127.0.0.1 로 보내는 요청을 막는다(이 화면에서 온 것만)
         ok = {f"{scheme}://{h}" for h in self._hosts() for scheme in ("http", "https")}

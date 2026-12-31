@@ -307,6 +307,11 @@
   #msg footer .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
   #msg footer .note { flex: 1 1 0; min-width: 0; font-size: 12px; line-height: 1.35; color: var(--muted); } /* 버튼 사이 남는 자리만 쓰고 길면 그 안에서 줄을 바꾼다 — 버튼을 다음 줄로 밀지 않게 */
   #msg footer .row { flex-wrap: wrap; }
+  /* 기다리는 일이 있는 동안 — 단추는 흐리게 잠기고(inert) 안내 글 앞에 도는 표시 */
+  #msg [inert] { opacity: .45; }
+  #msg.jobbing footer .note::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 2px solid #e9d9c2; border-top-color: #e08a2e; border-radius: 50%; animation: jobSpin .8s linear infinite; }
+  @keyframes jobSpin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #msg.jobbing footer .note::before { animation-duration: 3s; } }
   #msg footer button { border: 1px solid #5a3d28; background: #fff; color: #5a3d28; border-radius: 99px; padding: 5px 14px;
     font-weight: 700; cursor: pointer; }
   #msg footer button.send { background: #5a3d28; color: #fff3e0; }
@@ -556,7 +561,7 @@
 
 <script type="module">
 import * as THREE from 'three';
-import { sent, settle } from './sent.js';
+import { sent, settle, compactEnd } from './sent.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // 화면의 「지금」 — 보통은 이 컴퓨터 시계. 데모는 서버가 준 고정 시각(observedAt)에 맞춘다(녹화 때 기다린 시간·밤낮이 판마다 같게)
@@ -599,6 +604,9 @@ const T = {
     failed: '안 됐습니다: ', remove: '빼기', uploading: (n) => `올리는 중… ${n}`, image: '이미지', attachFailed: '첨부 안 됐습니다: ', attachBig: (n) => `${n} 은 20MB 가 넘어 첨부하지 않았습니다 — 경로를 넣으려면 탐색기에서 「경로로 복사」(Ctrl+Shift+C)로 복사해 붙여 주세요`,
     attachedNote: '첨부한 파일을 열어서 봐 주세요: ', sendingDots: '보내는 중…', sent: '보냈습니다', newName: '새 세션 이름',
     renameSent: '이름 바꾸기를 보냈습니다 — 몇 초 뒤 화면에 반영됩니다', thisSession: '이 세션', stopAsk: (n) => `${n}의 하던 일을 중단할까요?`,
+    picking: '고르는 중…', renaming: '이름 바꾸는 중…', going: '터미널로 가는 중…', compacting: '대화 정리하는 중… 1~2분 걸릴 수 있습니다', compacting2: '대화 정리', compacted: '대화를 정리했습니다', compactUnsure: '정리가 끝났는지 확인하지 못했습니다 — 터미널을 확인해 주세요',
+    upSlow: '5분이 지나도 다 올라가지 않았습니다',
+    noReply: '1분 동안 응답이 없습니다 — 됐는지 터미널에서 먼저 확인해 주세요',
     stopping: '중단하는 중…', stopped: '중단했습니다',
     reviveAsk: (n) => `‘${n}’ 세션이 멈춘 것 같으면 끄고 같은 칸에서 다시 엽니다. 이전 대화는 이어지지만, 멈춰 있는 동안 친 글은 전달되지 않았습니다. 진행할까요?`,
     reviving: '멈춤 확인 중…(몇 초 걸립니다)', revived: '다시 열었습니다',
@@ -639,6 +647,9 @@ const T = {
     failed: 'Failed: ', remove: 'Remove', uploading: (n) => `Uploading… ${n}`, image: 'image', attachFailed: 'Attach failed: ', attachBig: (n) => `${n} is over 20 MB, so it was not attached — to paste its path, use "Copy as path" (Ctrl+Shift+C) in Explorer`,
     attachedNote: 'Please open and look at the attached files: ', sendingDots: 'Sending…', sent: 'Sent', newName: 'New session name',
     renameSent: 'Rename sent — it shows up in a few seconds', thisSession: 'this session', stopAsk: (n) => `Stop what ${n} is doing?`,
+    picking: 'Picking…', renaming: 'Renaming…', going: 'Going to the terminal…', compacting: 'Compacting… this can take a minute or two', compacting2: 'Compacting', compacted: 'Conversation compacted', compactUnsure: "Couldn't confirm the compact finished — check the terminal",
+    upSlow: 'still not uploaded after 5 minutes',
+    noReply: 'No reply for a minute — check the terminal to see whether it went through',
     stopping: 'Stopping…', stopped: 'Stopped',
     reviveAsk: (n) => `If ‘${n}’ looks frozen, it will be stopped and reopened in the same tab. The conversation continues, but anything typed while it was frozen was not delivered. Go ahead?`,
     reviving: 'Checking whether it is frozen… (takes a few seconds)', revived: 'Reopened',
@@ -2572,7 +2583,7 @@ function applyState2() {
   const nW = S.sessions.filter((s) => s.state === 'waiting').length, base = S.title || 'Kitty Office';
   document.title = nW ? `(${nW}) ${base}` : base;
   if (!S.floors.some((f) => f.id === 'boss')) S.floors = [{ id: 'boss', name: t('navBoss'), order: 99 }, ...S.floors];
-  renderTop(); syncScene(); renderPanel(); todoSync();
+  renderTop(); syncScene(); renderPanel(); todoSync(); jobSync();
   if (msg.open && msgSid) { const s = S.sessions.find((x) => x.id === msgSid); if (s) refreshBody(s); }
 }
 window.applyState = applyState; // 콘솔에서 빈 상태 등을 넣어 볼 수 있게
@@ -2644,11 +2655,12 @@ function bodyHTML(s) {
   const wait = [...rest.map((q) => ({ text: q.text, at: Date.parse(q.at || 0), state: 'queued' })), ...Ps.filter((P) => P.state !== 'in')].sort((a, b) => a.at - b.at);
   const waitH = wait.map((P) => `<div class="say me pend ${P.state}"><span class="when">${t('me')} · ${label[P.state]}</span><div class="sb">${clean(P.text)}</div></div>`).join('');
   const cur = Ps.filter((P) => P.state === 'in' && !P.done).pop() || (busy ? null : Ps.find((P) => P.state === 'sending'));
-  const t0 = cur ? cur.at : Date.parse(s.lastHumanAt || 0) || nowMs(), kind = cur ? t('thinking') : t('working2');
+  const cmp = jobs.get(s.id)?.compact;
+  const t0 = cmp ? cmp.at : cur ? cur.at : Date.parse(s.lastHumanAt || 0) || nowMs(), kind = cmp ? t('compacting2') : cur ? t('thinking') : t('working2');
   const tick = `<div class="ticker" data-t0="${t0}" data-kind="${kind}">${t('ticker', kind, secLabel(nowMs() - t0))}</div>`;
   if (busy) return h + workHTML(s, prog, true) + tick + waitH;
   h += waitH;
-  if (cur && cur.state === 'sending') return h + tick; // 보냈는데 상태가 아직 안 바뀐 잠깐
+  if (cmp || (cur && cur.state === 'sending')) return h + tick; // 보냈는데 상태가 아직 안 바뀐 잠깐
   const last = Ps[Ps.length - 1];
   return last && last.done ? h + `<div class="took">${t('took', secLabel(last.done))}</div>` : h;
 }
@@ -2663,13 +2675,13 @@ function busyButtons(s) {
   const ex = msg.querySelector('.exit'), block = busy ? t('exitBusy') : s.dialog ? t('exitDialog') : '';
   ex.hidden = !s.tab; ex.classList.toggle('off', !!block); ex.dataset.block = block; ex.title = block || t('exitTitle');
   for (const b of msg.querySelectorAll('.cmp')) b.hidden = !canAnswer || busy;
-  msg.querySelector('textarea').placeholder = busy ? t('taBusy') : TA_HINT;
+  msg.querySelector('textarea[data-t-ph]').placeholder = busy ? t('taBusy') : TA_HINT;
 }
 // 작업 단계를 펼쳐 두면 다시 그려도 펼친 채로
 msg.querySelector('.body').addEventListener('toggle', (e) => { if (e.target.classList?.contains('work')) workOpen = e.target.open; }, true);
 // 열린 팝업 본문을 다시 그린다 — 맨 아래를 보고 있을 때만 따라 내려간다(위로 올려 읽는 중이면 그대로)
 function refreshBody(s, force) {
-  busyButtons(s); drawOpts(s);
+  busyButtons(s); drawOpts(s); drawCtx(s);
   const bd = msg.querySelector('.body'), atBottom = bd.scrollHeight - bd.scrollTop - bd.clientHeight < 40, h = bodyHTML(s);
   if (bd._h !== h) {
     bd.innerHTML = h; bd._h = h; if (atBottom || force) bd.scrollTop = bd.scrollHeight;
@@ -2739,26 +2751,31 @@ function perchCheer() { // 답을 보낸 순간 — 하트 둘 + 「알겠다냥
   [0, 1].forEach((i) => { const h = Object.assign(document.createElement('i'), { className: 'ht', textContent: '♥' }); Object.assign(h.style, { left: 58 + i * 20 + 'px', animationDelay: i * 0.18 + 's' }); fx.append(h); setTimeout(() => h.remove(), 1600); });
   const pool = LINES?.situ?.sent?.[perchKt]; if (pool?.length) perch.forceSay = pickOne(pool).replace('{냥}', '냥').replace('{meow}', ', meow');
 }
+function drawCtx(s) {
+  const cr = ctxOf(s), ce = msg.querySelector('.ctx'); ce.hidden = cr == null;
+  if (cr != null) { ce.className = 'ctx ' + ctxCls(cr); setHTML(ce, `<i><s style="width:${Math.round(cr * 100)}%"></s></i><span class="cl">${t('ctxFull', Math.round(cr * 100))}</span><span class="cs">${Math.round(cr * 100)}%</span>`); ce.title = t('ctxFull', Math.round(cr * 100)); }
+}
 function openMsg(s) {
   fresh.delete(keyOf(s));
   msg.querySelector('b').textContent = s.name;
   msg.querySelector('.fl').textContent = zoneOf(s) + (s.realName && s.realName !== s.name ? ' · ' + s.realName : '');
   msg.querySelector('.t').textContent = s.state === 'waiting' ? ago(s.waitingSince) : STATE_KO[s.state] || '';
-  const cr = ctxOf(s), ce = msg.querySelector('.ctx'); ce.hidden = cr == null;
-  if (cr != null) { ce.className = 'ctx ' + ctxCls(cr); setHTML(ce, `<i><s style="width:${Math.round(cr * 100)}%"></s></i><span class="cl">${t('ctxFull', Math.round(cr * 100))}</span><span class="cs">${Math.round(cr * 100)}%</span>`); ce.title = t('ctxFull', Math.round(cr * 100)); }
+  drawCtx(s);
   { const bd = msg.querySelector('.body'), h = bodyHTML(s); bd.innerHTML = h; bd._h = h; }
   // 답하기·터미널로 가기 — cmux·Orca·herdr 에서 뜬 세션만(herdr 는 가기 없음). 승인·선택 창이 떠 있으면 터미널로 가기만
   const other = msgSid !== s.id;  // 다른 사람으로 넘어가면 쓰던 답·첨부를 비운다(엉뚱한 세션에 보내지 않게)
   msgSid = s.id;
-  const ta = msg.querySelector('textarea'), canAnswer = s.tab && !s.dialog;
+  // data-t-ph — 그냥 'textarea' 로 찾으면 앞에 있는 선택 창의 「다른 내용으로 답하기」 칸이 잡혀, 다음에 연 세션의 답 칸이 숨은 채로 남았다
+  if (other) { const box = msg.querySelector('.opts'); box.innerHTML = ''; box._h = ''; } // 앞 세션의 선택지·쓰던 글이 넘어오지 않게
+  const ta = msg.querySelector('textarea[data-t-ph]'), canAnswer = s.tab && !s.dialog;
   ta.hidden = msg.querySelector('.send').hidden = !canAnswer;
   msg.querySelector('.go').disabled = !s.canFocus;
   // 「터미널로 가기」는 화면을 띄운 그 컴퓨터의 터미널을 앞으로 부르므로 자기 컴퓨터에서 열었을 때만 보인다
   msg.querySelector('.go').hidden = !IS_LOCAL;
   msg.querySelector('.ren').hidden = !canAnswer;
   msg.querySelector('.pin').classList.toggle('on', pins.has(s.name));
-  msg.querySelector('.note').textContent = !s.tab ? t('readOnly')
-    : s.dialog ? t('dialogOpen') : '';
+  msg.querySelector('.note').textContent = !s.tab ? t('readOnly') : late.get(s.id) || (s.dialog ? t('dialogOpen') : '');
+  late.delete(s.id);
   if (!msg.open || other) { ta.value = ''; atts.length = 0; drawAtts(); growTa(); }
   // 컴퓨터에선 창을 띄운 채로도 사무실을 끌어 이동하고 다른 사람을 누를 수 있게 비모달로. 폰은 전체 화면이라 모달
   msg.classList.remove('nav-pop'); // 닫히는 중에 다른 사람을 누르면 닫기를 멈춘다
@@ -2769,7 +2786,7 @@ function openMsg(s) {
   msg.querySelector('.mic').hidden = !canAnswer || !SR; if (other) micStop();
   // 일하는 중·회의 중 — 답(「얼마나 걸려?」)은 그대로 보내고, 옆에 덜 눈에 띄는 「하던 일 중단하기」(Esc)
   busyButtons(s); drawOpts(s, true);
-  for (const b of msg.querySelectorAll('.cmp, .stop, .revive')) b.disabled = false;
+  drawJob();
   renderPanel(); // 오른쪽 목록에 「보는 중」
   if (canAnswer && !isPhone()) ta.focus(); // 폰은 키보드가 먼저 올라와 대화를 가리지 않게
 }
@@ -2783,8 +2800,7 @@ async function drawOpts(s, force) {
   optsBusy = true; optsAt = Date.now();
   let d = null;
   try {
-    const r = await fetch('api/dialog', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG }, body: JSON.stringify({ id: s.id }) });
-    d = r.ok ? (await r.json()).dialog : null;
+    d = (await act('api/dialog', { id: s.id }, 20000)).dialog;
   } catch { /* 못 읽으면 예전처럼 「탭으로 가서 골라 주세요」 */ }
   optsBusy = false;
   if (msgSid !== s.id) return;
@@ -2806,54 +2822,82 @@ msg.querySelector('.opts').addEventListener('click', async (e) => {
     const box = msg.querySelector('.opts'), fta = box.querySelector('.free textarea'), text = fta.value.trim(), sid = msgSid;
     if (!text) { fta.focus(); return; }
     for (const x of box.querySelectorAll('button, textarea')) x.disabled = true;
-    msg.querySelector('.note').textContent = t('sendingDots');
-    if (await act('api/escanswer', { text })) { pendAdd(sid, text); msg.querySelector('.note').textContent = t('sent'); fta.value = ''; }
+    if (await job(t('sendingDots'), 'api/escanswer', { text })) { pendAdd(sid, text); sayTo(sid, t('sent')); fta.value = ''; }
     else for (const x of box.querySelectorAll('button, textarea')) x.disabled = false;
     box._h = null; setTimeout(() => { const s = (S.sessions || []).find((x) => x.id === msgSid); if (s) drawOpts(s, true); }, 1500);
     return;
   }
   const b = e.target.closest('button.opt'); if (!b) return;
-  const box = msg.querySelector('.opts'); for (const x of box.querySelectorAll('button')) x.disabled = true;
-  if (await act('api/pick', { n: +b.dataset.n, label: b.dataset.label })) msg.querySelector('.note').textContent = t('picked');
+  const box = msg.querySelector('.opts'), sid = msgSid; for (const x of box.querySelectorAll('button')) x.disabled = true;
+  if (await job(t('picking'), 'api/pick', { n: +b.dataset.n, label: b.dataset.label })) sayTo(sid, t('picked'));
   box._h = null; setTimeout(() => { const s = (S.sessions || []).find((x) => x.id === msgSid); if (s) drawOpts(s, true); }, 1200);
 });
 // 손가락 화면(휴대폰·태블릿) 키보드엔 Shift+Enter 가 없다 — 엔터는 줄바꿈으로 두고 보내기 단추로 보낸다
 const TOUCH = matchMedia('(pointer: coarse)').matches;
-const TA_HINT = TOUCH ? t('taHintTouch') : msg.querySelector('textarea').placeholder;
-if (TOUCH) msg.querySelector('textarea').placeholder = TA_HINT;
-async function act(path, body) {
-  const note = msg.querySelector('.note');
-  try {
-    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG }, body: JSON.stringify({ id: msgSid, ...body }) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || r.status);
-    return j;
-  } catch (e) { note.textContent = t('failed') + e.message; return false; }
+const TA_HINT = TOUCH ? t('taHintTouch') : msg.querySelector('textarea[data-t-ph]').placeholder;
+if (TOUCH) msg.querySelector('textarea[data-t-ph]').placeholder = TA_HINT;
+// 기다리는 일 — 세션 id → { note, … }. 끝날 때까지 그 세션 팝업의 단추를 모두 잠그고 도는 표시를 보인다(두 번 누르거나 다른 것을 누르지 않게).
+// 다른 세션으로 넘어가면 그쪽은 잠기지 않고, 돌아오면 다시 잠긴 채로 보인다
+const jobs = new Map(), late = new Map(); // late: 다른 창을 보는 사이에 온 결과 — 다시 열 때 보인다
+function drawJob() {
+  const j = jobs.get(msgSid), ta = msg.querySelector('textarea[data-t-ph]');
+  msg.classList.toggle('jobbing', !!j);
+  for (const el of msg.querySelectorAll('footer .row > :not(.note), footer .opts, footer .att, header .ren')) el.inert = !!j;
+  ta.readOnly = !!j?.lock; ta.classList.toggle('sending', !!j?.lock);
+  if (j) { moreOpen(false); msg.querySelector('.note').textContent = j.note; }
+}
+const sayTo = (sid, text) => { if (msg.open && msgSid === sid) msg.querySelector('.note').textContent = text; else if (text) late.set(sid, text); };
+async function job(note, path, body = {}, lock = false) {
+  const sid = msgSid;
+  if (jobs.has(sid)) return false;
+  jobs.set(sid, { note, lock }); drawJob();
+  let j = null, err = '';
+  try { j = await act(path, { id: sid, ...body }); } catch (e) { err = e.name === 'TimeoutError' ? t('noReply') : t('failed') + e.message; }
+  jobs.delete(sid); drawJob(); sayTo(sid, err);
+  return j;
+}
+// 응답이 영영 안 오면 단추가 잠긴 채 남는다 — 1분에 끊는다(가장 오래 걸리는 「다시 열기」가 30초쯤)
+async function act(path, body, ms = 60000) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+// 대화 정리하기(/compact) — 보낸 뒤에도 세션이 1~2분 정리한다. 새 정리 기록이 보일 때까지 잠가 둔다
+function jobSync() {
+  for (const [sid, j] of jobs) if (j.compact) {
+    const s = S.sessions.find((x) => x.id === sid), end = compactEnd(j.compact, s, s?.state === 'working' || s?.state === 'meeting', nowMs());
+    if (end) { jobs.delete(sid); sayTo(sid, t(end === 'done' ? 'compacted' : 'compactUnsure')); drawJob(); }
+  }
 }
 // 첨부 — 붙여넣기(클립보드 이미지·Finder 에서 복사한 파일)·끌어다 놓기. 서버에 저장하고 답에 경로로 넣는다
 const atts = [];  // {path, name, url}
 function drawAtts() {
   setHTML(msg.querySelector('.att'), atts.map((a, i) => `<span>${a.url ? `<img src="${a.url}">` : ''}${esc(a.name)}<b data-i="${i}" title="${t('remove')}">×</b></span>`).join(''));
 }
-async function addFiles(files) {
-  const note = msg.querySelector('.note');
-  for (const f of files) {
-    // 탐색기에서 Ctrl+C 한 큰 파일(영상 등)을 통째로 읽으면 탭 메모리가 터진다 — 서버 한도(20MB)를 넘으면 읽지 않는다
-    if (f.size > 20 * 1024 * 1024) { note.textContent = t('attachBig', f.name); continue; }
-    note.textContent = t('uploading', f.name);
-    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
-    try {
-      const r = await fetch('api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG }, body: JSON.stringify({ name: f.name, data }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || r.status);
-      atts.push({ path: j.path, name: f.name || t('image'), url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '' });
-      note.textContent = '';
-    } catch (e) { note.textContent = t('attachFailed') + e.message; }
-  }
-  drawAtts();
+// 올리는 동안엔 보내기를 잠근다 — 다 올라가기 전에 보내면 첨부가 빠진 채 간다. 연달아 붙이면 차례로 올린다
+let upQ = Promise.resolve();
+const addFiles = (files) => { const sid = msgSid; return upQ = upQ.then(() => addFiles1(files, sid)).catch(() => {}); };
+async function addFiles1(files, sid) {
+  while (jobs.has(sid) && !jobs.get(sid).compact) await new Promise((ok) => setTimeout(ok, 200)); // 보내는 중이면 끝난 뒤에
+  const cmp = jobs.get(sid); // 대화 정리는 몇 분 걸린다 — 기다리지 않고 올린 뒤 정리 표시로 되돌린다
+  let err = '';
+  try {
+    for (const f of files) {
+      if (msgSid !== sid) return; // 다른 세션으로 넘어갔다 — 그쪽 답에 붙지 않게 버린다
+      // 탐색기에서 Ctrl+C 한 큰 파일(영상 등)을 통째로 읽으면 탭 메모리가 터진다 — 서버 한도(20MB)를 넘으면 읽지 않는다
+      if (f.size > 20 * 1024 * 1024) { err = t('attachBig', f.name); continue; }
+      jobs.set(sid, { note: t('uploading', f.name) }); drawJob();
+      try {
+        const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+        const j = await act('api/upload', { name: f.name, data }, 300000); // 폰에서 큰 파일은 1분을 넘길 수 있다
+        if (msgSid === sid) atts.push({ path: j.path, name: f.name || t('image'), url: f.type.startsWith('image/') ? URL.createObjectURL(f) : '' });
+      } catch (e) { err = t('attachFailed') + (e.name === 'TimeoutError' ? t('upSlow') : e.message); }
+    }
+  } finally { if (cmp) jobs.set(sid, cmp); else jobs.delete(sid); sayTo(sid, err); drawJob(); drawAtts(); }
 }
 {
-  const ta = msg.querySelector('textarea');
+  const ta = msg.querySelector('textarea[data-t-ph]');
   // 탐색기에서 복사한 파일·폴더는 원래 경로를 글자로 넣는다(서버가 클립보드를 읽는다). 캡처 이미지처럼 경로가 없으면 사본을 올린다
   ta.addEventListener('paste', async (e) => {
     const fs = [...(e.clipboardData?.files || [])]; if (!fs.length) return;
@@ -2874,15 +2918,14 @@ async function addFiles(files) {
   msg.querySelector('.att').addEventListener('click', (e) => { const b = e.target.closest('b[data-i]'); if (b) { atts.splice(+b.dataset.i, 1); drawAtts(); } });
 }
 async function sendAnswer() {
-  const ta = msg.querySelector('textarea'), btn = msg.querySelector('.send');
+  const ta = msg.querySelector('textarea[data-t-ph]');
   let text = ta.value.trim();
   if (atts.length) text += (text ? '\n\n' : '') + t('attachedNote') + atts.map((a) => a.path).join(' ');
-  if (!text || btn.disabled) return;
+  if (!text || jobs.has(msgSid)) return;
   // 보내는 동안엔 입력칸을 잠근다 — 보낸 뒤 고친 글이 세션에 들어간 글과 달라 보이지 않게, 두 번 보내지 않게
-  micStop(); btn.disabled = ta.readOnly = true; ta.classList.add('sending');
-  msg.querySelector('.note').textContent = t('sendingDots');
+  micStop();
   // 보낸 사람을 잡아 둔다 — 보내는 1~2초 사이에 다른 고양이를 누르면 msgSid 가 바뀌어, 「보내는 중」이 엉뚱한 사람 대화에 붙었다(2026-10-31)
-  const sid = msgSid, ok = await act('api/answer', { id: sid, text });
+  const sid = msgSid, ok = await job(t('sendingDots'), 'api/answer', { text }, true);
   if (ok) pendAdd(sid, text);
   if (ok && msgSid === sid) { // 창은 그대로 두고(폰 시트도) 보낸 말을 바로 아래에 붙여 진행을 보여 준다
     msg.querySelector('.note').textContent = t('sent'); ta.value = ''; atts.length = 0; drawAtts(); growTa();
@@ -2890,7 +2933,6 @@ async function sendAnswer() {
     const s = (S.sessions || []).find((x) => x.id === sid); if (s) refreshBody(s, true);
     if (isPhone()) ta.blur(); // 폰은 키보드를 내려 진행이 보이게
   }
-  btn.disabled = ta.readOnly = false; ta.classList.remove('sending');
 }
 msg.querySelector('.send').addEventListener('click', sendAnswer);
 // 🎤 말로 입력 — 브라우저 음성 인식. 말한 글은 입력칸 커서 자리에 들어가고, 보내기는 사람이 누른다.
@@ -2903,7 +2945,7 @@ function micStop(drop = true) {
 }
 msg.querySelector('.mic').addEventListener('click', () => (rec ? micStop(false) : micStart()));
 function micStart() {
-  const ta = msg.querySelector('textarea'), note = msg.querySelector('.note'), mic = msg.querySelector('.mic');
+  const ta = msg.querySelector('textarea[data-t-ph]'), note = msg.querySelector('.note'), mic = msg.querySelector('.mic');
   if (SR_NO) { note.textContent = t('micNo', SR_NO); return; } // 해 보고 안 된 브라우저는 듣기 전에 바로 알린다
   const r = rec = new SR();
   r.lang = LANG === 'ko' ? 'ko-KR' : 'en-US'; r.continuous = true; r.interimResults = true;
@@ -2930,7 +2972,7 @@ function micStart() {
 // 꾹 누를 때 자동 반복으로 들어오는 공백은 막고, 마이크가 켜질 때 처음 들어간 공백 하나도 지운다
 const PTT_MS = 1000;
 let ptt = null; // { at: 누른 시각, end: 첫 공백 바로 뒤 커서, on: 듣는 중 }
-msg.querySelector('textarea').addEventListener('keydown', (e) => {
+msg.querySelector('textarea[data-t-ph]').addEventListener('keydown', (e) => {
   if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
   const ta = e.currentTarget, mic = msg.querySelector('.mic');
   if (!e.repeat) { ptt = { at: performance.now() }; setTimeout(() => { if (ptt) ptt.end = ta.selectionStart; }); return; }
@@ -2940,7 +2982,7 @@ msg.querySelector('textarea').addEventListener('keydown', (e) => {
   if (ta.value[i] === ' ') { ta.value = ta.value.slice(0, i) + ta.value.slice(i + 1); ta.setSelectionRange(i, i); growTa(); }
   ptt.on = true; micStart();
 });
-msg.querySelector('textarea').addEventListener('keyup', (e) => {
+msg.querySelector('textarea[data-t-ph]').addEventListener('keyup', (e) => {
   if (e.code !== 'Space' || !ptt) return;
   if (ptt.on) micStop(false);
   ptt = null;
@@ -2963,52 +3005,47 @@ msg.addEventListener('close', () => hmOpen(false));
 msg.querySelector('.ren').addEventListener('click', async () => {
   const s = (S.sessions || []).find((x) => x.id === msgSid), name = prompt(t('newName'), s ? s.name : '');
   if (!name || !name.trim()) return;
-  if (await act('api/rename', { name: name.trim() })) {
-    msg.querySelector('b').textContent = name.trim();
-    msg.querySelector('.note').textContent = t('renameSent');
+  const sid = msgSid;
+  if (await job(t('renaming'), 'api/rename', { name: name.trim() })) {
+    if (msgSid === sid) msg.querySelector('b').textContent = name.trim();
+    sayTo(sid, t('renameSent'));
   }
 });
 // 입력칸은 글만큼 늘어나다 6줄부터 스크롤
 function growTa() {
-  const ta = msg.querySelector('textarea'), cs = getComputedStyle(ta);
+  const ta = msg.querySelector('textarea[data-t-ph]'), cs = getComputedStyle(ta);
   const max = parseFloat(cs.lineHeight) * 6 + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
   ta.style.height = 'auto';
   if (!ta.value) return; // 빈 칸은 rows=2 그대로 — 창이 닫혀 있을 때 재면 높이가 0 이 된다
   const h = ta.scrollHeight + 2; // + 위아래 테두리
   ta.style.height = Math.min(h, max) + 'px'; ta.style.overflowY = h > max + 1 ? 'auto' : 'hidden'; // 줄 높이 소수점 반올림만큼은 봐준다
 }
-msg.querySelector('textarea').addEventListener('input', growTa);
+msg.querySelector('textarea[data-t-ph]').addEventListener('input', growTa);
 // Enter = 보내기, Shift+Enter = 줄바꿈. 한글 조합 중(isComposing)의 Enter 는 글자 확정이라 보내지 않는다
 // 손가락 화면은 엔터 = 줄바꿈(보내기 단추로 보낸다). Ctrl/⌘+Enter 는 어디서든 보내기(외장 키보드)
-msg.querySelector('textarea').addEventListener('keydown', (e) => {
+msg.querySelector('textarea[data-t-ph]').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
   if (e.metaKey || e.ctrlKey || (!TOUCH && !e.shiftKey)) { e.preventDefault(); sendAnswer(); }
 });
-msg.querySelector('.stop').addEventListener('click', async (e) => {
-  const s = (S.sessions || []).find((x) => x.id === msgSid), b = e.currentTarget;
-  if (!confirm(t('stopAsk', s ? s.name : t('thisSession')))) return;
-  b.disabled = true; msg.querySelector('.note').textContent = t('stopping');
-  if (await act('api/stop', {})) msg.querySelector('.note').textContent = t('stopped');
-  b.disabled = false;
+const nameNow = () => (S.sessions || []).find((x) => x.id === msgSid)?.name || t('thisSession');
+msg.querySelector('.stop').addEventListener('click', async () => {
+  const sid = msgSid;
+  if (confirm(t('stopAsk', nameNow())) && await job(t('stopping'), 'api/stop')) sayTo(sid, t('stopped'));
 });
-msg.querySelector('.revive').addEventListener('click', async (e) => {
-  const s = (S.sessions || []).find((x) => x.id === msgSid), b = e.currentTarget, note = msg.querySelector('.note');
-  if (!confirm(t('reviveAsk', s ? s.name : t('thisSession')))) return;
-  b.disabled = true; note.textContent = t('reviving');
-  const j = await act('api/revive', {});
-  b.disabled = false;
-  if (j) note.textContent = t('revived') + (j.note ? ' — ' + j.note : ''); // 안 됐으면 note 에 오류(act)
+msg.querySelector('.revive').addEventListener('click', async () => {
+  const sid = msgSid;
+  if (!confirm(t('reviveAsk', nameNow()))) return;
+  const j = await job(t('reviving'), 'api/revive');
+  if (j) sayTo(sid, t('revived') + (j.note ? ' — ' + j.note : ''));
 });
 msg.querySelector('.exit').addEventListener('click', async (e) => {
-  const s = (S.sessions || []).find((x) => x.id === msgSid), b = e.currentTarget, note = msg.querySelector('.note');
-  if (b.dataset.block) { note.textContent = b.dataset.block; return; }
-  if (!confirm(t('exitAsk', s ? s.name : t('thisSession')))) return;
-  b.disabled = true; note.textContent = t('exiting');
-  const j = await act('api/exit', {});
-  b.disabled = false;
-  if (!j) return; // 안 됐으면 note 에 오류(act)
-  if (j.note) note.textContent = t('exited') + j.note; // 탭을 못 닫은 경우 — 읽을 수 있게 열어 둔다
-  else closeMsg(); // 목록에서 빠지면 캐릭터는 문으로 걸어 나간다(leave)
+  const sid = msgSid, b = e.currentTarget;
+  if (b.dataset.block) { msg.querySelector('.note').textContent = b.dataset.block; return; }
+  if (!confirm(t('exitAsk', nameNow()))) return;
+  const j = await job(t('exiting'), 'api/exit');
+  if (!j) return;
+  if (j.note) sayTo(sid, t('exited') + j.note); // 탭을 못 닫은 경우 — 읽을 수 있게 열어 둔다
+  else if (msgSid === sid) closeMsg(); // 목록에서 빠지면 캐릭터는 문으로 걸어 나간다(leave). 그새 다른 세션을 열었으면 그 창은 둔다
 });
 const CMP_ASK = {
   '/compact': t('compactAsk'),
@@ -3023,13 +3060,17 @@ document.addEventListener('pointerdown', (e) => { if (!more.contains(e.target)) 
 msg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !moreMenu.hidden) { e.preventDefault(); e.stopPropagation(); moreOpen(false); } });
 msg.addEventListener('close', () => moreOpen(false));
 for (const b of msg.querySelectorAll('.cmp')) b.addEventListener('click', async () => {
-  const [ask, done] = CMP_ASK[b.dataset.cmd];
+  const [ask, done] = CMP_ASK[b.dataset.cmd], sid = msgSid, was = S.sessions.find((x) => x.id === sid)?.compactedAt || null;
   if (!confirm(ask)) return;
-  b.disabled = true; msg.querySelector('.note').textContent = t('sendingDots');
-  if (await act('api/answer', { text: b.dataset.cmd })) { msg.querySelector('.note').textContent = done; setTimeout(closeMsg, 500); } // 보냈으면 닫는다 — 안 됐으면 열어 두고 note 에 오류(act)
-  b.disabled = false;
+  if (!await job(t('sendingDots'), 'api/answer', { text: b.dataset.cmd })) return;
+  if (b.dataset.cmd === '/compact') { // 정리가 끝날 때까지 창을 열어 둔 채 진행을 보인다
+    jobs.set(sid, { note: t('compacting'), compact: { at: nowMs(), was } }); drawJob();
+    const s = S.sessions.find((x) => x.id === sid); if (s && msgSid === sid) refreshBody(s, true);
+    return;
+  }
+  sayTo(sid, done); setTimeout(() => { if (msgSid === sid) closeMsg(); }, 500);
 });
-msg.querySelector('.go').addEventListener('click', async () => { if (await act('api/focus', {})) closeMsg(); });
+msg.querySelector('.go').addEventListener('click', async () => { const sid = msgSid; if (await job(t('going'), 'api/focus') && msgSid === sid) closeMsg(); });
 const sessionOf = (k) => (S.sessions || []).find((s) => keyOf(s) === k);
 // 이름표·메모지를 누르면 그 사람에게 다가가 팝업
 $('#labels').addEventListener('click', (e) => { const bd = e.target.closest('[data-board]'); if (bd) return openList(bd.dataset.board); const s = sessionOf(e.target.closest('.tag[data-k]')?.dataset.k); if (s) focusPerson(s); });
@@ -3304,11 +3345,13 @@ function mungSound(on) {
 let TODO = [], todoKey = '', todoAllPrev = null;
 const todoDlg = $('#todoDlg');
 async function todoLoad() { try { const r = await fetch('api/todo', { cache: 'no-store' }); if (r.ok) TODO = (await r.json()).items || []; } catch {} drawBoard(); drawTodo(); }
-async function todoAct(body) {
+// 빠르게 여러 번 눌러도 차례로 보낸다 — 늦게 온 앞 응답이 뒤 응답을 덮지 않게
+let todoQ = Promise.resolve();
+const todoAct = (body) => todoQ = todoQ.then(() => todoAct1(body));
+async function todoAct1(body) {
   const note = todoDlg.querySelector('.note');
   try {
-    const r = await fetch('api/todo', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Lang': LANG }, body: JSON.stringify(body) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status);
+    const j = await act('api/todo', body, 15000); // 응답이 안 와도 뒤에 누른 것이 막히지 않게
     TODO = j.items || []; note.textContent = '';
     { const cur = todoCur(); S.todo = { done: cur.filter((i) => i.done).length, total: cur.length, late: TODO.filter((i) => i.late).length, past: TODO.filter((i) => i.past).length }; } renderPanel(); todoCheer();
   } catch (e) { note.textContent = t('failed') + e.message; }
@@ -3495,6 +3538,7 @@ function todoClick(e, root) {
   if (e.target.closest('.pastTgl')) { pastOpen = !pastOpen; for (const u of document.querySelectorAll('#todoPane .todos, #todoDlg .todos')) u._h = null; return drawTodo(); }
   if (e.target.closest('.lateTgl')) { lateOpen = !lateOpen; for (const u of document.querySelectorAll('#todoPane .todos, #todoDlg .todos')) u._h = null; return drawTodo(); }
   const li = e.target.closest('li[data-id]'); if (!li) return;
+  if (e.target.closest('.today, .del') || e.target.matches('input[type=checkbox]')) { li.inert = true; li.parentElement._h = null; } // 응답이 와서 다시 그릴 때까지 두 번 못 누르게
   if (e.target.closest('.today')) return todoAct({ op: 'today', id: li.dataset.id });
   if (e.target.matches('input[type=checkbox]')) { if (e.target.checked) cheerNearBoard(); return todoAct({ op: 'toggle', id: li.dataset.id }); }
   if (e.target.closest('.del')) return todoAct({ op: 'delete', id: li.dataset.id });

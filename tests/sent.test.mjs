@@ -1,7 +1,7 @@
 // 팝업에서 보낸 말 표시 — node --test tests/sent.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sent, settle, LATE } from '../web/sent.js';
+import { sent, settle, compactEnd, LATE } from '../web/sent.js';
 
 const T0 = Date.parse('2026-12-31T01:00:00Z'), at = (s) => new Date(T0 + s * 1000).toISOString();
 const me = (text, s) => ({ who: 'me', text, at: at(s) }), ai = (text, s) => ({ who: 'ai', text, at: at(s) });
@@ -41,4 +41,19 @@ test('어디에도 안 잡히면 stuck, 늦게라도 잡히면 풀린다', () =>
   assert.deepEqual(st(l), ['stuck']);
   settle(l, { recent: [me('여보세요', 30)], queued: [] }, true, T0 + LATE + 9000);
   assert.deepEqual(st(l), ['in']);
+});
+test('대화 정리가 끝났나', () => {
+  const j = () => ({ at: T0, was: null });
+  assert.equal(compactEnd(j(), { compactedAt: null }, false, T0 + 5000), null); // 막 보냄 — 아직 시작도 안 보인다
+  assert.equal(compactEnd(j(), { compactedAt: at(60) }, true, T0 + 61000), 'done');
+  assert.equal(compactEnd({ at: T0, was: at(-900) }, { compactedAt: at(-900) }, true, T0 + 5000), null); // 지난번 정리를 이번 것으로 착각하지 않는다
+  const k = j();
+  assert.equal(compactEnd(k, { compactedAt: null }, true, T0 + 9000), null);
+  assert.equal(compactEnd(k, { compactedAt: null }, false, T0 + 12000), null); // 막 멈춤 — 기록이 한 박자 늦게 보일 수 있다
+  assert.equal(compactEnd(k, { compactedAt: null }, true, T0 + 15000), null); // 하던 일이 끝나고 정리가 시작됨
+  assert.equal(compactEnd(k, { compactedAt: null }, false, T0 + 90000), null);
+  assert.equal(compactEnd(k, { compactedAt: null }, false, T0 + 101000), 'unsure'); // 멈춘 지 10초가 지나도 정리 기록이 없다
+  assert.equal(compactEnd(j(), { compactedAt: null }, false, T0 + 121000), 'unsure');
+  assert.equal(compactEnd(j(), { compactedAt: null }, true, T0 + 601000), 'unsure');
+  assert.equal(compactEnd(j(), undefined, false, T0 + 5000), 'unsure'); // 세션이 사라짐
 });

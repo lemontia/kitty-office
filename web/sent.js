@@ -28,3 +28,11 @@ export function settle(list, s, busy, now) {
   }
   return [...left]; // 여기서 보내지 않은 줄(터미널에서 친 글·새로고침 전에 보낸 글)
 }
+
+// 「대화 정리하기」가 끝났나 — null 아직 · 'done' 정리됨 · 'unsure' 끝났는지 모름(기록 없이 멈춤·너무 오래 걸림). 보통 40~90초 걸린다
+export function compactEnd(j, s, busy, now) {
+  if (!s) return 'unsure';
+  if (s.compactedAt && s.compactedAt !== j.was) return 'done';
+  if (busy) { j.seen = true; j.idle = 0; } else j.idle ||= now;
+  return (j.seen && !busy && now - j.idle > 10000) || now - j.at > (busy ? 600000 : 120000) ? 'unsure' : null;
+}

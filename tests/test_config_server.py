@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -229,6 +230,22 @@ class TestLock(unittest.TestCase):
         if cookie:
             h["Cookie"] = cookie
         return self.req("POST", "/api/focus", h, json.dumps({"id": "x"}), host=host)[0]
+
+    def test_answer_box_is_picked_by_name(self):
+        # 그냥 'textarea' 로 찾으면 선택 창의 「다른 내용으로 답하기」 칸이 먼저 잡혀, 다음 세션의 답 칸이 숨은 채로 남는다
+        html = (Path(__file__).resolve().parent.parent / "web/index.html").read_text(encoding="utf-8")
+        self.assertNotIn("msg.querySelector('textarea')", html)
+
+    def test_every_button_path_is_open(self):
+        # 화면이 부르는 주소가 서버 허용 목록에 빠지면 단추가 늘 실패한다(「이걸로 답하기」가 그랬다)
+        html = (Path(__file__).resolve().parent.parent / "web/index.html").read_text(encoding="utf-8")
+        paths = set(re.findall(r"(?:act|fetch|job)\([^\n]*?'(api/[a-z]+)'", html)) - {"api/state"}
+        self.assertIn("api/escanswer", paths)
+        self.start()
+        h = {"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json"}
+        with mock.patch("office.todo.act", return_value=[]), mock.patch("office.server.load_sessions", return_value=[]):
+            for p in sorted(paths):
+                self.assertNotEqual(self.req("POST", "/" + p, h, "{}")[0], 404, p)
 
     def test_island_rename_writes_config(self):
         p = Path(tempfile.mkdtemp()) / "c.json"

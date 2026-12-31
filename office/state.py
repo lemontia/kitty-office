@@ -222,6 +222,7 @@ def parse_tail(lines):
     last_text = last_text_at = None
     last_text_i = -1
     last_activity = None
+    compacted_at = None  # 마지막으로 대화를 정리한(/compact) 시각
     context = None  # 마지막 답을 만들 때 모델이 읽은 양(토큰) — 대화가 얼마나 찼나
     asks = {}  # AskUserQuestion id → (줄 번호, 시각, 질문)
     answered = set()
@@ -242,6 +243,7 @@ def parse_tail(lines):
             last_activity = at
         kind = rec.get("type")
         if kind == "system" and rec.get("subtype") == "compact_boundary":
+            compacted_at = at
             context = (rec.get("compactMetadata") or {}).get("postTokens")  # 정리(/compact) 직후 — 다음 답 전까지는 요약 뒤 크기
         content = (rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else None
 
@@ -332,6 +334,7 @@ def parse_tail(lines):
         "recent": _last_replies(turns, RECENT_REPLIES),
         "queued": queued,
         "context": context,
+        "compacted_at": compacted_at,
         # 마지막 글은 다 보인다(표가 중간에 잘리지 않게) — 앞의 중간 글만 짧게
         "progress": [{k: v for k, v in g.items() if k != "full"} | ({"text": g["full"]} if g is progress[-1] and "full" in g else {})
                      for g in progress[-PROGRESS_MAX:]],
@@ -539,6 +542,7 @@ def build_state(home, now, cfg=None):
             "recent": [{"who": r["who"], "at": _iso(r["at"]), "text": r["text"]} for r in tail.get("recent", [])],  # 목록을 눌렀을 때 펼쳐 보는 전체 메시지
             "queued": [{"at": _iso(q["at"]), "text": q["text"][:2000]} for q in tail.get("queued", [])] if s.get("status") == "busy" else [],  # 보냈지만 아직 안 읽은 글
             "context": tail.get("context"),
+            "compactedAt": _iso(tail.get("compacted_at")),  # 바뀌면 「대화 정리하기」가 끝난 것
             # 마지막 사람 말 이후 AI 가 한 일(중간 글·도구) — 진행 중 팝업에 보인다. recent 와 별개
             "progress": [{**{k: v for k, v in g.items() if k != "at"}, "at": _iso(g["at"])} for g in tail.get("progress", [])],
             "lastHumanAt": _iso(tail.get("last_human_at")),  # 대화가 찬 양(토큰). 한도는 모델·설정마다 달라 화면이 판단

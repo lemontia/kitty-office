@@ -138,6 +138,8 @@ class TestState(Base):
         self.assertIsNone(self.one("b")["context"])
         boundary = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 140_000, "postTokens": 31_000}, "timestamp": ts(minutes=2)}
         self.add("c", [human("해 줘", minutes=9), reply(4, 140_000), boundary])
+        self.assertEqual(self.one("c")["compactedAt"], "2026-10-21T00:58:00+00:00")
+        self.assertIsNone(self.one("a")["compactedAt"])
         self.assertEqual(self.one("c")["context"], 31_000)  # 정리 뒤 아직 답이 없어도 줄어든 값
 
     def test_slash_command_shows_as_typed(self):
