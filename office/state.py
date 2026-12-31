@@ -204,6 +204,16 @@ def _tool_brief(name, inp):
     return ""
 
 
+def _unqueue(queued, text):
+    """읽힌 글을 줄에서 뺀다 — 똑같은 글 하나, 없으면 줄바꿈으로 이어져 한꺼번에 들어간 글들."""
+    text = (text or "").strip()
+    hit = next((q for q in queued if q["text"] == text), None)
+    if hit:
+        queued.remove(hit)
+    else:
+        queued[:] = [q for q in queued if f"\n{q['text']}\n" not in f"\n{text}\n"]
+
+
 def parse_tail(lines):
     last_human_i = -1
     progress = []  # 마지막 사람 말 이후 AI 가 한 일 — 중간 글·도구 사용(진행 중 팝업에 쌓아 보인다)
@@ -216,6 +226,7 @@ def parse_tail(lines):
     asks = {}  # AskUserQuestion id → (줄 번호, 시각, 질문)
     answered = set()
     messages = []
+    queued = []  # 일하는 중에 보내 아직 안 읽은 글(줄 서 있음) — [{"at", "text"}]
     turns = []  # 팝업의 「최근 대화」 — {"who": "me"|"ai", "at", "text"}. AI 쪽은 사람 말 사이의 마지막 글만
 
     for i, line in enumerate(lines):
@@ -234,9 +245,26 @@ def parse_tail(lines):
             context = (rec.get("compactMetadata") or {}).get("postTokens")  # 정리(/compact) 직후 — 다음 답 전까지는 요약 뒤 크기
         content = (rec.get("message") or {}).get("content") if isinstance(rec.get("message"), dict) else None
 
+        if kind == "queue-operation":
+            text = rec.get("content") if isinstance(rec.get("content"), str) else ""
+            if rec.get("operation") == "enqueue" and is_human_line({"type": "user", "message": {"content": text}}) and not text.startswith(("<event ", "<agent-message", "[Cross-session")):
+                queued.append({"at": at, "text": text.strip()})
+            elif rec.get("operation") == "remove":
+                _unqueue(queued, text)
+            elif rec.get("operation") == "popAll":
+                queued.clear()
+            # dequeue 엔 어느 글인지가 없다(알림과 섞여 순서로도 못 가린다) — 뒤따르는 사람 글로 뺀다
+
+        elif kind == "user" or (kind == "system" and rec.get("subtype") == "local_command"):
+            # 예약 작업(isMeta)·「/restart」 같은 명령은 사람 글로 안 세지만 줄에서는 빠진 것이다
+            src = content if kind == "user" else rec.get("content")
+            _unqueue(queued, _readable(_text_of(src).strip()))
+
         if is_human_line(rec) or _is_queued_human(rec):
             last_human_i, last_human_at = i, at
-            t = _readable(_text_of(content).strip()) if content is not None else ""
+            # 일하는 중에 보낸 글은 message 가 아니라 attachment.prompt 에 있다 — 안 읽으면 대화에서 통째로 빠진다
+            t = _readable(_text_of(content if content is not None else (rec.get("attachment") or {}).get("prompt")).strip())
+            _unqueue(queued, t)
             last_human_text = t
             progress = []
             if t:
@@ -302,6 +330,7 @@ def parse_tail(lines):
         "last_activity_at": last_activity,
         "messages": messages,
         "recent": _last_replies(turns, RECENT_REPLIES),
+        "queued": queued,
         "context": context,
         # 마지막 글은 다 보인다(표가 중간에 잘리지 않게) — 앞의 중간 글만 짧게
         "progress": [{k: v for k, v in g.items() if k != "full"} | ({"text": g["full"]} if g is progress[-1] and "full" in g else {})
@@ -508,6 +537,7 @@ def build_state(home, now, cfg=None):
             "lastText": text.strip()[-120:] if text else None,
             "fullText": text.strip()[-6000:] if text else None,
             "recent": [{"who": r["who"], "at": _iso(r["at"]), "text": r["text"]} for r in tail.get("recent", [])],  # 목록을 눌렀을 때 펼쳐 보는 전체 메시지
+            "queued": [{"at": _iso(q["at"]), "text": q["text"][:2000]} for q in tail.get("queued", [])] if s.get("status") == "busy" else [],  # 보냈지만 아직 안 읽은 글
             "context": tail.get("context"),
             # 마지막 사람 말 이후 AI 가 한 일(중간 글·도구) — 진행 중 팝업에 보인다. recent 와 별개
             "progress": [{**{k: v for k, v in g.items() if k != "at"}, "at": _iso(g["at"])} for g in tail.get("progress", [])],

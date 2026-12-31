@@ -399,6 +399,7 @@
   #msg .say .when { font-size: 11px; color: var(--muted); margin: 0 6px 2px; }
   /* 진행 중 — 보낸 뒤 AI 가 하는 일(중간 글·도구)을 작게 쌓고 「생각 중… N초째」 */
   #msg .say.pend .sb { opacity: .75; }
+  #msg .say.stuck .when { color: #c0392b; }
   #msg .work { margin: 0 0 10px; font-size: 12px; color: var(--muted); line-height: 1.5; }
   #msg .work summary { cursor: pointer; list-style: none; display: inline-block; padding: 4px 10px; border-radius: 99px; background: #f3ece1; color: #7a5a3a; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #msg .work summary::-webkit-details-marker { display: none; }
@@ -555,6 +556,7 @@
 
 <script type="module">
 import * as THREE from 'three';
+import { sent, settle } from './sent.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 // 화면의 「지금」 — 보통은 이 컴퓨터 시계. 데모는 서버가 준 고정 시각(observedAt)에 맞춘다(녹화 때 기다린 시간·밤낮이 판마다 같게)
@@ -589,7 +591,7 @@ const T = {
     stPop: { working: '일하는 중', meeting: '회의 중', reported: '보고 올림', off: '쉬는 중', done: '퇴근' },
     me: '나', meSaid: (t, a) => `나: ${t} · ${a} 전`, dragOrder: '끌어서 순서 바꾸기', basic: '기본', byProject: '프로젝트별',
     pinned: '📌 고정', pinnedSub: '팝업의 📌로 풀기', noSessions: '세션 없음', noMessages: '주고받은 메시지 없음', version: '버전',
-    noText: '(남긴 말 없음)', sec: (n) => `${n}초`, minS: (n) => `${n}분`, note: '메모', steps: (n) => `🔧 작업 ${n}단계`, inProgress: '진행 중', sending: '보내는 중',
+    noText: '(남긴 말 없음)', sec: (n) => `${n}초`, minS: (n) => `${n}분`, note: '메모', steps: (n) => `🔧 작업 ${n}단계`, inProgress: '진행 중', sending: '보내는 중', inLine: '순서 기다리는 중 — 하던 일 사이에 읽습니다', stuck: '⚠ 안 들어간 것 같습니다 — 터미널을 확인해 주세요',
     thinking: '생각', working2: '작업', thought: (n) => n == null ? '생각 끝남' : `생각 ${secLabel(n * 1000)}`, ticker: (k, t) => `${k} 중… ${t}째`, took: (t) => `${t} 걸림`,
     exitBusy: '일하는 중에는 끝낼 수 없습니다 — 먼저 「하던 일 중단하기」', exitDialog: '승인·선택 창이 떠 있어 끝낼 수 없습니다 — 탭에서 먼저 고르세요',
     exitTitle: '/exit 로 세션을 끝내고 터미널 탭을 닫습니다', taBusy: '일하는 중에도 보낼 수 있습니다 — 하던 일 사이에 읽습니다',
@@ -629,7 +631,7 @@ const T = {
     stPop: { working: 'Working', meeting: 'Meeting', reported: 'Reported', off: 'Resting', done: 'Off' },
     me: 'Me', meSaid: (t, a) => `Me: ${t} · ${a === 'now' ? 'just now' : a + ' ago'}`, dragOrder: 'Drag to reorder', basic: 'Default', byProject: 'By project',
     pinned: '📌 Pinned', pinnedSub: 'Unpin with 📌 in the popup', noSessions: 'No sessions', noMessages: 'No messages yet', version: 'version',
-    noText: '(nothing said)', sec: (n) => `${n}s`, minS: (n) => `${n}m`, note: 'note', steps: (n) => `🔧 ${n} step${n === 1 ? '' : 's'}`, inProgress: 'in progress', sending: 'sending',
+    noText: '(nothing said)', sec: (n) => `${n}s`, minS: (n) => `${n}m`, note: 'note', steps: (n) => `🔧 ${n} step${n === 1 ? '' : 's'}`, inProgress: 'in progress', sending: 'sending', inLine: 'in line — it reads this between steps', stuck: "⚠ doesn't seem to have gone through — check the terminal",
     thinking: 'Thinking', working2: 'Working', thought: (n) => n == null ? 'thought' : `thought for ${secLabel(n * 1000)}`, ticker: (k, t) => `${k}… ${t}`, took: (t) => `took ${t}`,
     exitBusy: "Can't end while working — press Stop first", exitDialog: "Can't end while an approval prompt is open — answer it in the tab first",
     exitTitle: 'Send /exit to end the session and close its terminal tab', taBusy: 'You can send while it works — it reads between steps',
@@ -2580,7 +2582,7 @@ window.__cam = () => [controls.target.x, controls.target.z, camera.zoom].map((n)
 // 목록·이름표를 누르면 그 사람에게 다가가 전체 메시지를 팝업으로 띄운다(× · 바깥 · Esc 로 닫힘 — 닫으면 카메라가 돌아간다)
 const msg = $('#msg');
 const IS_LOCAL = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname);
-msg.addEventListener('close', () => { for (const [k, P] of pend) if (P.done) pend.delete(k); renderPanel(); });
+msg.addEventListener('close', () => { for (const [k, l] of pend) if (l.every((P) => P.done)) pend.delete(k); renderPanel(); });
 msg.addEventListener('close', () => { if (focusKey) { focusKey = null; if (saved) fly(saved.t, saved.z); saved = null; } });
 const STATE_KO = t('stPop');
 // 본문은 글자 그대로 두되, 마크다운 표(| 줄 + |---| 구분줄)만 진짜 표로 그린다
@@ -2606,8 +2608,9 @@ function chatHTML(s) {
   const lastAi = r.map((m) => m.who).lastIndexOf('ai');
   return r.map((m, i) => `<div class="say ${m.who === 'me' ? 'me' : 'ai'}"><span class="when">${m.who === 'me' ? t('me') : esc(s.name)}${m.at ? ' · ' + hhmm(m.at) : ''}</span><div class="sb${i === lastAi && s.state === 'waiting' ? ' ask' : ''}">${clean(m.text)}</div></div>`).join('');
 }
-// 내가 보낸 말 — 세션 id → {text, at(ms), done(초)}. 기록에 잡히기 전엔 낙관적으로 그리고, 답이 오면 걸린 시간을 남긴다
+// 내가 보낸 말 — 세션 id → 보낸 순서대로 여러 개(sent.js). 답을 기다리는 동안 더 보낼 수 있다. 다 끝난 묶음은 새로 보낼 때 비운다
 const pend = new Map();
+const pendAdd = (sid, text) => { const l = pend.get(sid) || []; pend.set(sid, [...(l.every((P) => P.done) ? [] : l), sent(text, nowMs(), S.sessions.find((x) => x.id === sid))]); };
 const secLabel = (ms) => { const n = Math.max(0, Math.round(ms / 1000)); return n < 60 ? t('sec', n) : t('minS', Math.floor(n / 60)); };
 // 진행 — 도구·중간 글은 「작업 N단계」 한 줄로 접고(눌러 펼침), 지금 쓰고 있는 마지막 글만 말풍선으로
 let workOpen = false;
@@ -2627,33 +2630,27 @@ function workHTML(s, list, withLast) {
   return h;
 }
 function bodyHTML(s) {
-  const P = pend.get(s.id), prog = Array.isArray(s.progress) ? s.progress : [];
+  const prog = Array.isArray(s.progress) ? s.progress : [], busy = s.state === 'working' || s.state === 'meeting';
   let r = Array.isArray(s.recent) ? s.recent.filter((m) => m && m.text) : [];
-  const busy = s.state === 'working' || s.state === 'meeting';
-  // 보낸 말이 기록에 잡혔나 — 글이 조금 달라도(붙여넣기·첨부) 보낸 뒤 내 줄이 생기면 잡힌 것
-  const mine = P && r.some((m) => m.who === 'me' && Date.parse(m.at || 0) >= P.at - 60000);
-  if (P && !P.done && mine && !busy) { // 답이 기록에 왔다 — 보낸 뒤의 AI 글
-    const ai = r.find((m) => m.who === 'ai' && Date.parse(m.at || 0) > P.at - 2000);
-    if (ai) P.done = Math.max(1, Date.parse(ai.at) - P.at);
-  }
-  if (P && !P.done && nowMs() - P.at > 30 * 60000) { pend.delete(s.id); return bodyHTML(s); } // 30분 넘게 답이 없으면 기다림 표시를 접는다
-  const waitingSend = P && !mine && nowMs() - P.at < 2 * 60000; // 보냈는데 상태가 아직 안 바뀐 잠깐
-  const live = busy || waitingSend;
+  // 30분 넘게 답이 없으면 기다림 표시를 접는다. 「/」 명령은 기록에 안 남는 것도 있어 못 찾아도 알리지 않고 접는다
+  const list = (pend.get(s.id) || []).filter((P) => P.done || nowMs() - P.at < 30 * 60000), rest = settle(list, s, busy, nowMs());
+  const Ps = list.filter((P) => !(P.state === 'stuck' && P.text.startsWith('/')));
+  if (Ps.length) pend.set(s.id, Ps); else pend.delete(s.id);
   // 진행 중엔 마지막 AI 글이 progress 안에 있으니 대화에선 뺀다(두 번 안 보이게)
   if (busy && prog.length && r.length && r[r.length - 1].who === 'ai') r = r.slice(0, -1);
-  let h = r.length || !P ? chatHTML({ ...s, recent: r }) : '';
-  const pendH = P && !mine ? `<div class="say me pend"><span class="when">${t('me')} · ${t('sending')}</span><div class="sb">${clean(P.text)}</div></div>` : '';
-  if (live) {
-    // 보낸 말은 시간 순서 자리에 — 보내기 전 진행은 위, 보낸 뒤 진행은 아래
-    const before = pendH ? prog.filter((g) => Date.parse(g.at || 0) < P.at) : [], after = prog.slice(before.length);
-    const t0 = P && !P.done ? P.at : Date.parse(s.lastHumanAt || 0) || nowMs(), kind = P && !P.done ? t('thinking') : t('working2');
-    h += workHTML(s, before, false) + pendH + workHTML(s, after, true)
-      + `<div class="ticker" data-t0="${t0}" data-kind="${kind}">${t('ticker', kind, secLabel(nowMs() - t0))}</div>`;
-  } else {
-    h += pendH;
-    if (P && P.done) h += `<div class="took">${t('took', secLabel(P.done))}</div>`;
-  }
-  return h;
+  let h = r.length || !Ps.length ? chatHTML({ ...s, recent: r }) : '';
+  // 아직 안 읽힌 말은 하나하나 맨 아래에 — 보내는 중 · 순서 기다리는 중 · 안 들어간 것 같음
+  const label = { sending: t('sending'), queued: t('inLine'), stuck: t('stuck') };
+  const wait = [...rest.map((q) => ({ text: q.text, at: Date.parse(q.at || 0), state: 'queued' })), ...Ps.filter((P) => P.state !== 'in')].sort((a, b) => a.at - b.at);
+  const waitH = wait.map((P) => `<div class="say me pend ${P.state}"><span class="when">${t('me')} · ${label[P.state]}</span><div class="sb">${clean(P.text)}</div></div>`).join('');
+  const cur = Ps.filter((P) => P.state === 'in' && !P.done).pop() || (busy ? null : Ps.find((P) => P.state === 'sending'));
+  const t0 = cur ? cur.at : Date.parse(s.lastHumanAt || 0) || nowMs(), kind = cur ? t('thinking') : t('working2');
+  const tick = `<div class="ticker" data-t0="${t0}" data-kind="${kind}">${t('ticker', kind, secLabel(nowMs() - t0))}</div>`;
+  if (busy) return h + workHTML(s, prog, true) + tick + waitH;
+  h += waitH;
+  if (cur && cur.state === 'sending') return h + tick; // 보냈는데 상태가 아직 안 바뀐 잠깐
+  const last = Ps[Ps.length - 1];
+  return last && last.done ? h + `<div class="took">${t('took', secLabel(last.done))}</div>` : h;
 }
 const FROZEN_MS = 3 * 60 * 1000; // 서버 FROZEN_MINUTES 와 같게
 // 일하는 중·회의 중이면 「하던 일 중단하기」, 한가하면 「대화 정리하기」·「새로 시작」(일하는 중엔 메시지로 줄 서서 뜻이 달라진다) — 상태가 바뀌면 다시 맞춘다
@@ -2810,7 +2807,7 @@ msg.querySelector('.opts').addEventListener('click', async (e) => {
     if (!text) { fta.focus(); return; }
     for (const x of box.querySelectorAll('button, textarea')) x.disabled = true;
     msg.querySelector('.note').textContent = t('sendingDots');
-    if (await act('api/escanswer', { text })) { pend.set(sid, { text, at: nowMs() }); msg.querySelector('.note').textContent = t('sent'); fta.value = ''; }
+    if (await act('api/escanswer', { text })) { pendAdd(sid, text); msg.querySelector('.note').textContent = t('sent'); fta.value = ''; }
     else for (const x of box.querySelectorAll('button, textarea')) x.disabled = false;
     box._h = null; setTimeout(() => { const s = (S.sessions || []).find((x) => x.id === msgSid); if (s) drawOpts(s, true); }, 1500);
     return;
@@ -2886,7 +2883,7 @@ async function sendAnswer() {
   msg.querySelector('.note').textContent = t('sendingDots');
   // 보낸 사람을 잡아 둔다 — 보내는 1~2초 사이에 다른 고양이를 누르면 msgSid 가 바뀌어, 「보내는 중」이 엉뚱한 사람 대화에 붙었다(2026-10-31)
   const sid = msgSid, ok = await act('api/answer', { id: sid, text });
-  if (ok) pend.set(sid, { text, at: nowMs() });
+  if (ok) pendAdd(sid, text);
   if (ok && msgSid === sid) { // 창은 그대로 두고(폰 시트도) 보낸 말을 바로 아래에 붙여 진행을 보여 준다
     msg.querySelector('.note').textContent = t('sent'); ta.value = ''; atts.length = 0; drawAtts(); growTa();
     perchCheer();

@@ -190,6 +190,39 @@ class TestState(Base):
         self.assertEqual(self.one("list")["state"], "off")
         self.assertEqual(self.one("queued")["state"], "off")
 
+    def test_messages_sent_while_working_are_shown(self):
+        def q(op, text=None, **ago):
+            return {"type": "queue-operation", "operation": op, "timestamp": ts(**ago), **({"content": text} if text is not None else {})}
+
+        def att(text, **ago):
+            return {"type": "attachment", "timestamp": ts(**ago), "attachment": {
+                "type": "queued_command", "prompt": text, "origin": {"kind": "human"}}}
+        img = [{"type": "text", "text": "이 그림 봐"}, {"type": "image", "source": {}}]
+        lines = [human("시작해", minutes=9), said("하는 중", minutes=8),
+                 q("enqueue", "하나 더", minutes=7), q("remove", "하나 더", minutes=6), att("하나 더", minutes=7), att(img, minutes=6),
+                 said("그것도 볼게요", minutes=5),
+                 # 아직 안 읽은 것 — 두 줄 서 있음. 작업 알림은 사람이 친 글이 아니다
+                 q("enqueue", "셋째", minutes=4), q("enqueue", "<task-notification>x</task-notification>", minutes=3), q("enqueue", "넷째", minutes=2)]
+        self.add("busy", lines, status="busy")
+        s = self.one("busy")
+        self.assertEqual([(m["who"], m["text"]) for m in s["recent"]],
+                         [("me", "시작해"), ("ai", "하는 중"), ("me", "하나 더"), ("me", "이 그림 봐"), ("ai", "그것도 볼게요")])
+        self.assertEqual([m["text"] for m in s["queued"]], ["셋째", "넷째"])
+        # 차례가 끝나면 줄 선 글이 한 줄씩, 또는 줄바꿈으로 이어져 사람 글로 들어간다 — 줄에서 빠진다
+        self.add("one", lines + [q("dequeue", minutes=1), human("셋째", minutes=1)], status="busy")
+        self.assertEqual([m["text"] for m in self.one("one")["queued"]], ["넷째"])
+        self.add("both", lines + [human("셋째\n넷째", minutes=1)], status="busy")
+        self.assertEqual(self.one("both")["queued"], [])
+        self.add("popped", lines + [q("popAll", "셋째\n넷째", minutes=1)], status="busy")
+        self.assertEqual(self.one("popped")["queued"], [])
+        cmd = "<command-name>/restart</command-name>\n<command-args></command-args>"
+        self.add("others", lines[:-3] + [q("enqueue", "/restart", minutes=4), q("enqueue", "예약한 일", minutes=4), q("enqueue", "[Cross-session delivery notice] x", minutes=4),
+                                         {"type": "system", "subtype": "local_command", "content": cmd, "timestamp": ts(minutes=3)},
+                                         {**human("예약한 일", minutes=3), "isMeta": True}], status="busy")
+        self.assertEqual(self.one("others")["queued"], [])
+        self.add("idle2", lines)  # 일이 끝났는데 남은 줄은 기록이 덜 적힌 것 — 안 보인다
+        self.assertEqual(self.one("idle2")["queued"], [])
+
     def test_busy_with_recent_message_is_meeting(self):
         self.add("글쓰기", [human("물어봐", minutes=20),
                          tool_use("SendMessage", {"to": "연구", "summary": "숫자 확인", "message": "숫자 봐 줘"}, minutes=5)],

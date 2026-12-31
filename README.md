@@ -174,6 +174,7 @@ KITTY_OFFICE_DEMO=1 OFFICE_PORT=5431 ./restart.sh   # 데모 — 가짜 세션 1
 
 ```bash
 python3 -m unittest discover -s tests -v
+node --test tests/sent.test.mjs   # 팝업에서 보낸 말 표시(node 가 있을 때)
 ```
 
 ## 라이선스
