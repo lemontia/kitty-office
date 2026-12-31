@@ -2662,7 +2662,7 @@ function bodyHTML(s) {
   h += waitH;
   if (cmp || (cur && cur.state === 'sending')) return h + tick; // 보냈는데 상태가 아직 안 바뀐 잠깐
   const last = Ps[Ps.length - 1];
-  return last && last.done ? h + `<div class="took">${t('took', secLabel(last.done))}</div>` : h;
+  return last && last.done && r[r.length - 1]?.who === 'ai' ? h + `<div class="took">${t('took', secLabel(last.done))}</div>` : h;
 }
 const FROZEN_MS = 3 * 60 * 1000; // 서버 FROZEN_MINUTES 와 같게
 // 일하는 중·회의 중이면 「하던 일 중단하기」, 한가하면 「대화 정리하기」·「새로 시작」(일하는 중엔 메시지로 줄 서서 뜻이 달라진다) — 상태가 바뀌면 다시 맞춘다
@@ -2681,7 +2681,7 @@ function busyButtons(s) {
 msg.querySelector('.body').addEventListener('toggle', (e) => { if (e.target.classList?.contains('work')) workOpen = e.target.open; }, true);
 // 열린 팝업 본문을 다시 그린다 — 맨 아래를 보고 있을 때만 따라 내려간다(위로 올려 읽는 중이면 그대로)
 function refreshBody(s, force) {
-  busyButtons(s); drawOpts(s); drawCtx(s);
+  busyButtons(s); drawOpts(s); drawHead(s);
   const bd = msg.querySelector('.body'), atBottom = bd.scrollHeight - bd.scrollTop - bd.clientHeight < 40, h = bodyHTML(s);
   if (bd._h !== h) {
     bd.innerHTML = h; bd._h = h; if (atBottom || force) bd.scrollTop = bd.scrollHeight;
@@ -2755,12 +2755,18 @@ function drawCtx(s) {
   const cr = ctxOf(s), ce = msg.querySelector('.ctx'); ce.hidden = cr == null;
   if (cr != null) { ce.className = 'ctx ' + ctxCls(cr); setHTML(ce, `<i><s style="width:${Math.round(cr * 100)}%"></s></i><span class="cl">${t('ctxFull', Math.round(cr * 100))}</span><span class="cs">${Math.round(cr * 100)}%</span>`); ce.title = t('ctxFull', Math.round(cr * 100)); }
 }
+// 상태 글·답 칸 — 열어 둔 사이에 상태가 바뀌거나 선택 창이 떴다 닫혀도 맞게 3초마다 다시 맞춘다
+function drawHead(s) {
+  const no = !(s.tab && !s.dialog);
+  msg.querySelector('.t').textContent = s.state === 'waiting' ? ago(s.waitingSince) : STATE_KO[s.state] || '';
+  for (const q of ['textarea[data-t-ph]', '.send', '.ren', '.clip']) msg.querySelector(q).hidden = no;
+  msg.querySelector('.mic').hidden = no || !SR;
+  drawCtx(s);
+}
 function openMsg(s) {
   fresh.delete(keyOf(s));
   msg.querySelector('b').textContent = s.name;
   msg.querySelector('.fl').textContent = zoneOf(s) + (s.realName && s.realName !== s.name ? ' · ' + s.realName : '');
-  msg.querySelector('.t').textContent = s.state === 'waiting' ? ago(s.waitingSince) : STATE_KO[s.state] || '';
-  drawCtx(s);
   { const bd = msg.querySelector('.body'), h = bodyHTML(s); bd.innerHTML = h; bd._h = h; }
   // 답하기·터미널로 가기 — cmux·Orca·herdr 에서 뜬 세션만(herdr 는 가기 없음). 승인·선택 창이 떠 있으면 터미널로 가기만
   const other = msgSid !== s.id;  // 다른 사람으로 넘어가면 쓰던 답·첨부를 비운다(엉뚱한 세션에 보내지 않게)
@@ -2768,11 +2774,10 @@ function openMsg(s) {
   // data-t-ph — 그냥 'textarea' 로 찾으면 앞에 있는 선택 창의 「다른 내용으로 답하기」 칸이 잡혀, 다음에 연 세션의 답 칸이 숨은 채로 남았다
   if (other) { const box = msg.querySelector('.opts'); box.innerHTML = ''; box._h = ''; } // 앞 세션의 선택지·쓰던 글이 넘어오지 않게
   const ta = msg.querySelector('textarea[data-t-ph]'), canAnswer = s.tab && !s.dialog;
-  ta.hidden = msg.querySelector('.send').hidden = !canAnswer;
+  drawHead(s);
   msg.querySelector('.go').disabled = !s.canFocus;
   // 「터미널로 가기」는 화면을 띄운 그 컴퓨터의 터미널을 앞으로 부르므로 자기 컴퓨터에서 열었을 때만 보인다
   msg.querySelector('.go').hidden = !IS_LOCAL;
-  msg.querySelector('.ren').hidden = !canAnswer;
   msg.querySelector('.pin').classList.toggle('on', pins.has(s.name));
   msg.querySelector('.note').textContent = !s.tab ? t('readOnly') : late.get(s.id) || (s.dialog ? t('dialogOpen') : '');
   late.delete(s.id);
@@ -2782,8 +2787,7 @@ function openMsg(s) {
   perchSet(s);
   if (!msg.open) { isPhone() ? msg.showModal() : msg.show(); placeMsg(); motion(msg, 'nav-push'); }
   const bd = msg.querySelector('.body'); bd.scrollTop = s.recent?.length || pend.has(s.id) || s.state === 'working' ? bd.scrollHeight : 0; // 대화면 가장 최근 답이 보이게
-  msg.querySelector('.clip').hidden = !canAnswer;
-  msg.querySelector('.mic').hidden = !canAnswer || !SR; if (other) micStop();
+  if (other) micStop();
   // 일하는 중·회의 중 — 답(「얼마나 걸려?」)은 그대로 보내고, 옆에 덜 눈에 띄는 「하던 일 중단하기」(Esc)
   busyButtons(s); drawOpts(s, true);
   drawJob();
@@ -2808,8 +2812,8 @@ async function drawOpts(s, force) {
   const note = msg.querySelector('.note'); if (note.textContent === t('dialogOpen')) note.textContent = '';
   // 화면이 좁아 질문이 잘렸거나 아예 화면 밖이면 기록에 남은 질문 전체(선택 질문)를 쓴다
   const tail = (d.question || '').split('\n').pop(), q = !tail || s.fullText?.includes(tail) ? s.fullText || d.question : d.question;
-  // 「Type something.」은 터미널을 글 쓰는 칸으로 바꿀 뿐이라 팝업에선 이어 쓸 수 없다 — 뺀다
-  const opts = d.options.filter((o) => !/^type something\.?$/i.test(o.label));
+  // 「Type something.」·「Type something else」는 터미널을 글 쓰는 칸으로 바꿀 뿐이라 팝업에선 이어 쓸 수 없다 — 뺀다
+  const opts = d.options.filter((o) => !/^type something/i.test(o.label));
   // 맨 아래 「다른 내용으로 답하기」 — 3초마다 다시 그려도 쓰던 글은 그대로 둔다
   const keep = box.querySelector('.free textarea')?.value || '';
   setHTML(box, (q ? `<div class="q">${esc(q)}</div>` : '') + opts.map((o) => `<button class="opt" data-n="${o.n}" data-label="${esc(o.label)}">${o.n}. ${esc(o.label)}${o.desc ? `<small>${esc(o.desc)}</small>` : ''}</button>`).join('')

@@ -402,6 +402,19 @@ class TestRecent(Base):
                          [("me", "둘"), ("ai", "답2"), ("me", "셋"), ("ai", "답3"), ("me", "넷"), ("ai", "답4?")])
 
 
+    def test_answer_survives_a_later_notice_turn(self):
+        # 내 질문에 답한 뒤 뒤에서 돌던 일이 끝났다는 알림으로 한마디 더 하면, 앞의 답이 지워져 보였다
+        end = lambda m: {"type": "system", "subtype": "turn_duration", "timestamp": ts(minutes=m)}
+        self.add("알림", [human("2 더하기 3은?", minutes=9), said("계산합니다", minutes=8.5), said("5", minutes=8), end(8),
+                          human("<task-notification>끝</task-notification>", minutes=7), said("첫째 끝", minutes=6), end(6),
+                          human("<task-notification>끝</task-notification>", minutes=5), said("둘째 끝", minutes=4), end(4)])
+        self.assertEqual([x["text"] for x in self.one("알림")["recent"]], ["2 더하기 3은?", "5", "둘째 끝"])
+
+    def test_interrupt_mark_is_not_my_line(self):
+        cut = {"type": "user", "timestamp": ts(minutes=4), "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user for tool use]"}]}}
+        self.add("끊음", [human("골라 줘", minutes=5), cut, human("국수요", minutes=3), said("확인", minutes=2)])
+        self.assertEqual([x["text"] for x in self.one("끊음")["recent"]], ["골라 줘", "국수요", "확인"])
+
     def test_progress_last_text_is_whole(self):
         long = "가" * 500
         self.add("길게", [human("해 줘", minutes=5), said(long, minutes=4), said(long + "끝", minutes=3)])

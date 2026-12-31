@@ -228,7 +228,8 @@ def parse_tail(lines):
     answered = set()
     messages = []
     queued = []  # 일하는 중에 보내 아직 안 읽은 글(줄 서 있음) — [{"at", "text"}]
-    turns = []  # 팝업의 「최근 대화」 — {"who": "me"|"ai", "at", "text"}. AI 쪽은 사람 말 사이의 마지막 글만
+    turns = []  # 팝업의 「최근 대화」 — {"who": "me"|"ai", "at", "text"}. AI 쪽은 사람 말 사이의 첫 차례 답과 마지막 글만
+    turn_end = False  # 방금 한 차례가 끝났나 — 그 뒤의 글은 알림 등으로 새로 시작한 차례다
 
     for i, line in enumerate(lines):
         try:
@@ -242,6 +243,8 @@ def parse_tail(lines):
         if at:
             last_activity = at
         kind = rec.get("type")
+        if kind == "system" and rec.get("subtype") == "turn_duration":
+            turn_end = True
         if kind == "system" and rec.get("subtype") == "compact_boundary":
             compacted_at = at
             context = (rec.get("compactMetadata") or {}).get("postTokens")  # 정리(/compact) 직후 — 다음 답 전까지는 요약 뒤 크기
@@ -269,7 +272,8 @@ def parse_tail(lines):
             _unqueue(queued, t)
             last_human_text = t
             progress = []
-            if t:
+            turn_end = False
+            if t and not t.startswith("[Request interrupted by user"):  # 멈춤·선택 창 닫기가 남기는 표시 — 내가 한 말이 아니다
                 turns.append({"who": "me", "at": at, "text": t[:2000]})
         elif kind == "user":
             if isinstance(content, list):
@@ -293,10 +297,11 @@ def parse_tail(lines):
                     if not rec.get("isSidechain"):
                         progress.append({"kind": "text", "at": at, "text": _head(b["text"].strip(), 400), "full": b["text"].strip()[:6000]})
                     item = {"who": "ai", "at": at, "text": b["text"].strip()[-6000:]}
-                    if turns and turns[-1]["who"] == "ai":
-                        turns[-1] = item
+                    if turns and turns[-1]["who"] == "ai" and not (turn_end and (len(turns) == 1 or turns[-2]["who"] == "me")):
+                        turns[-1] = item  # 내 말에 한 답은 남기고, 그 뒤 알림으로 이어진 차례들은 마지막 것만
                     else:
                         turns.append(item)
+                    turn_end = False
                 elif b.get("type") == "thinking":
                     # 생각한 내용은 기록에 비어 있다 — 생각이 끝나는 순간 한 줄로 써지므로 「언제 끝났고 몇 초 걸렸나」만 남긴다
                     if not rec.get("isSidechain"):
